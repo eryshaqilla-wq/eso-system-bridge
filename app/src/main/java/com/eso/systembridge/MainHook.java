@@ -3,6 +3,7 @@ package com.eso.systembridge;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
@@ -86,6 +87,8 @@ public class MainHook extends XposedModule {
 
             Field fActivityType = targetCls.getField("activityType");
             Field fTaskInfo = targetCls.getField("taskInfo");
+            Field fTaskId = targetCls.getField("taskId");
+            Field fIsNotInRecents = targetCls.getField("isNotInRecents");
 
             Class<?> spCls = Class.forName(
                     "com.android.systemui.shared.system.SyncRtSurfaceTransactionApplierCompat$SurfaceParams",
@@ -119,6 +122,8 @@ public class MainHook extends XposedModule {
                         return result;
                     }
                     int count = Math.min(Array.getLength(appsArr), Array.getLength(result));
+                    int termuxTaskId = -1;
+                    boolean termuxOnTop = false;
                     for (int i = 0; i < count; i++) {
                         Object target = Array.get(appsArr, i);
                         if (target == null) {
@@ -128,21 +133,31 @@ public class MainHook extends XposedModule {
                         if (actType == 2 || actType == 3) {
                             continue;
                         }
+                        boolean isTermux = false;
                         Object taskObj = fTaskInfo.get(target);
                         if (taskObj instanceof ActivityManager.RunningTaskInfo) {
                             ActivityManager.RunningTaskInfo info =
                                     (ActivityManager.RunningTaskInfo) taskObj;
-                            boolean isTermux = (info.topActivity != null
+                            isTermux = (info.topActivity != null
                                     && TARGET_TERMUX.equals(info.topActivity.getPackageName()))
                                     || (info.baseActivity != null
                                     && TARGET_TERMUX.equals(info.baseActivity.getPackageName()));
-                            if (isTermux) {
-                                Object sp = Array.get(result, i);
-                                if (sp != null) {
-                                    fAlpha.setFloat(sp, 0.0f);
-                                    fVisible.setBoolean(sp, false);
-                                    fFlags.setInt(sp, fFlags.getInt(sp) | 65);
-                                }
+                        } else {
+                            if (termuxTaskId == -1) {
+                                termuxTaskId = findTermuxTaskId();
+                                termuxOnTop = termuxTaskId >= 0;
+                            }
+                            int tid = fTaskId.getInt(target);
+                            if (termuxOnTop && (tid == termuxTaskId || fIsNotInRecents.getBoolean(target))) {
+                                isTermux = true;
+                            }
+                        }
+                        if (isTermux) {
+                            Object sp = Array.get(result, i);
+                            if (sp != null) {
+                                fAlpha.setFloat(sp, 0.0f);
+                                fVisible.setBoolean(sp, false);
+                                fFlags.setInt(sp, fFlags.getInt(sp) | 65);
                             }
                         }
                     }
@@ -155,6 +170,30 @@ public class MainHook extends XposedModule {
         } catch (Throwable t) {
             Log.w(TAG, "Failed to hook XOSLauncher m1.b", t);
         }
+    }
+
+    private static int findTermuxTaskId() {
+        try {
+            Context ctx = BridgePrefs.resolveAppContext();
+            if (ctx == null) {
+                return -2;
+            }
+            ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am == null) {
+                return -2;
+            }
+            @SuppressWarnings("deprecation")
+            List<ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(3);
+            if (tasks != null) {
+                for (ActivityManager.RunningTaskInfo t : tasks) {
+                    if (t != null && ((t.topActivity != null && TARGET_TERMUX.equals(t.topActivity.getPackageName()))
+                            || (t.baseActivity != null && TARGET_TERMUX.equals(t.baseActivity.getPackageName())))) {
+                        return t.taskId;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return -2;
     }
 
     private void hookQuickSwitchOnly(ClassLoader cl) {
