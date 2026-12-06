@@ -27,6 +27,9 @@ public class MainHook extends XposedModule {
         ClassLoader cl = param.getClassLoader();
         if ("com.transsion.XOSLauncher".equals(pkg)) {
             hookXosLauncher(cl);
+            hookForceStopProtection(cl, pkg);
+        } else if ("com.transsion.batterylab".equals(pkg)) {
+            hookBatteryLab(cl);
         } else if ("com.android.systemui".equals(pkg)) {
             hookSystemUiMediaProjection(cl);
         } else if ("com.google.android.permissioncontroller".equals(pkg)
@@ -158,6 +161,55 @@ public class MainHook extends XposedModule {
             log(Log.INFO, TAG, "Hooked PermissionController GrantPermissionsActivity");
         } catch (Throwable t) {
             log(Log.WARN, TAG, "Failed to hook GrantPermissionsActivity", t);
+        }
+    }
+
+    private static boolean isProtectedPackage(Object arg) {
+        if (!(arg instanceof String)) {
+            return false;
+        }
+        String pkg = (String) arg;
+        return TARGET_TERMUX.equals(pkg) || pkg.startsWith("com.eso.");
+    }
+
+    private void hookBatteryLab(ClassLoader cl) {
+        hookForceStopProtection(cl, "com.transsion.batterylab");
+        try {
+            Class<?> tranAmCls = Class.forName(
+                    "com.transsion.hubsdk.api.app.TranActivityManager", false, cl);
+            Method forceStop = tranAmCls.getDeclaredMethod("forceStopPackage", String.class);
+            hook(forceStop).intercept(chain -> {
+                List<Object> args = chain.getArgs();
+                if (args != null && !args.isEmpty() && isProtectedPackage(args.get(0))) {
+                    log(Log.INFO, TAG, "Blocked BatteryLab TranActivityManager.forceStopPackage for " + args.get(0));
+                    return null;
+                }
+                return chain.proceed();
+            });
+            log(Log.INFO, TAG, "Hooked BatteryLab TranActivityManager anti-kill");
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "BatteryLab TranActivityManager hook skipped", t);
+        }
+    }
+
+    private void hookForceStopProtection(ClassLoader cl, String hostPkg) {
+        try {
+            for (String methodName : new String[]{"forceStopPackage", "killBackgroundProcesses"}) {
+                try {
+                    Method m = ActivityManager.class.getDeclaredMethod(methodName, String.class);
+                    hook(m).intercept(chain -> {
+                        List<Object> args = chain.getArgs();
+                        if (args != null && !args.isEmpty() && isProtectedPackage(args.get(0))) {
+                            log(Log.INFO, TAG, "Blocked " + hostPkg + " " + methodName + " for " + args.get(0));
+                            return null;
+                        }
+                        return chain.proceed();
+                    });
+                } catch (NoSuchMethodException ignored) {}
+            }
+            log(Log.INFO, TAG, "Hooked ActivityManager anti-kill in " + hostPkg);
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "Failed ActivityManager anti-kill in " + hostPkg, t);
         }
     }
 }
