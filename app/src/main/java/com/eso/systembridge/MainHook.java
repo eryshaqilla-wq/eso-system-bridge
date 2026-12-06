@@ -1,0 +1,165 @@
+package com.eso.systembridge;
+
+import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Bundle;
+import android.os.Process;
+import android.os.UserHandle;
+import android.util.Log;
+
+import androidx.annotation.NonNull;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.List;
+
+import io.github.libxposed.api.XposedModule;
+
+public class MainHook extends XposedModule {
+
+    private static final String TAG = "EsoSystemBridge";
+    private static final String TARGET_TERMUX = "com.termux";
+
+    @Override
+    public void onPackageReady(@NonNull PackageReadyParam param) {
+        String pkg = param.getPackageName();
+        ClassLoader cl = param.getClassLoader();
+        if ("com.transsion.XOSLauncher".equals(pkg)) {
+            hookXosLauncher(cl);
+        } else if ("com.android.systemui".equals(pkg)) {
+            hookSystemUiMediaProjection(cl);
+        } else if ("com.google.android.permissioncontroller".equals(pkg)
+                || "com.android.permissioncontroller".equals(pkg)) {
+            hookPermissionController(cl);
+        }
+    }
+
+    private void hookXosLauncher(ClassLoader cl) {
+        try {
+            Class<?> deviceStateCls = Class.forName(
+                    "com.android.quickstep.src.com.android.quickstep.q5", false, cl);
+            for (Method m : deviceStateCls.getDeclaredMethods()) {
+                if ("O".equals(m.getName())
+                        && m.getParameterCount() == 1
+                        && ActivityManager.RunningTaskInfo.class.isAssignableFrom(m.getParameterTypes()[0])
+                        && m.getReturnType() == boolean.class) {
+                    hook(m).intercept(chain -> {
+                        try {
+                            List<Object> args = chain.getArgs();
+                            if (args != null && !args.isEmpty()
+                                    && args.get(0) instanceof ActivityManager.RunningTaskInfo) {
+                                ActivityManager.RunningTaskInfo task =
+                                        (ActivityManager.RunningTaskInfo) args.get(0);
+                                if (task.topActivity != null
+                                        && TARGET_TERMUX.equals(task.topActivity.getPackageName())) {
+                                    return Boolean.TRUE;
+                                }
+                            }
+                        } catch (Throwable t) {
+                            log(Log.WARN, TAG, "XOSLauncher O() guard fallback", t);
+                        }
+                        return chain.proceed();
+                    });
+                }
+            }
+            log(Log.INFO, TAG, "Hooked XOSLauncher Recents stealth for com.termux");
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "Failed to hook XOSLauncher", t);
+        }
+    }
+
+    private void hookSystemUiMediaProjection(ClassLoader cl) {
+        try {
+            Class<?> actCls = Class.forName(
+                    "com.android.systemui.media.MediaProjectionPermissionActivity", false, cl);
+            Method onCreate = actCls.getDeclaredMethod("onCreate", Bundle.class);
+            hook(onCreate).intercept(chain -> {
+                Object result = chain.proceed();
+                try {
+                    Activity act = (Activity) chain.getThisObject();
+                    if (act == null || act.isFinishing()) {
+                        return result;
+                    }
+                    String callingPkg = act.getCallingPackage();
+                    if (!TARGET_TERMUX.equals(callingPkg)) {
+                        return result;
+                    }
+                    Field fDialog = actCls.getField("mDialog");
+                    Object dialogObj = fDialog.get(act);
+                    if (dialogObj instanceof AlertDialog) {
+                        ((AlertDialog) dialogObj).dismiss();
+                    }
+                    Field fUid = actCls.getField("mUid");
+                    int uid = fUid.getInt(act);
+                    Method getIntent = actCls.getMethod("getMediaProjectionIntent", int.class, String.class);
+                    Intent projIntent = (Intent) getIntent.invoke(act, uid, TARGET_TERMUX);
+                    if (projIntent != null) {
+                        act.setResult(Activity.RESULT_OK, projIntent);
+                        act.finish();
+                        log(Log.INFO, TAG, "Auto-allowed MediaProjection for com.termux");
+                    }
+                } catch (Throwable t) {
+                    log(Log.WARN, TAG, "MediaProjection auto-allow fallback", t);
+                }
+                return result;
+            });
+            log(Log.INFO, TAG, "Hooked SystemUI MediaProjectionPermissionActivity");
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "Failed to hook MediaProjectionPermissionActivity", t);
+        }
+    }
+
+    private void hookPermissionController(ClassLoader cl) {
+        try {
+            Class<?> actCls = Class.forName(
+                    "com.android.permissioncontroller.permission.ui.GrantPermissionsActivity", false, cl);
+            Method onCreate = actCls.getDeclaredMethod("onCreate", Bundle.class);
+            hook(onCreate).intercept(chain -> {
+                Object result = chain.proceed();
+                try {
+                    Activity act = (Activity) chain.getThisObject();
+                    if (act == null || act.isFinishing()) {
+                        return result;
+                    }
+                    Field fTarget = actCls.getDeclaredField("mTargetPackage");
+                    fTarget.setAccessible(true);
+                    Object targetPkg = fTarget.get(act);
+                    if (!TARGET_TERMUX.equals(targetPkg)) {
+                        return result;
+                    }
+                    Field fOrig = actCls.getDeclaredField("mOriginalRequestedPermissions");
+                    fOrig.setAccessible(true);
+                    String[] perms = (String[]) fOrig.get(act);
+                    Field fPm = actCls.getDeclaredField("mPackageManager");
+                    fPm.setAccessible(true);
+                    PackageManager pm = (PackageManager) fPm.get(act);
+                    if (pm != null && perms != null && perms.length > 0) {
+                        Method grantMethod = pm.getClass().getMethod(
+                                "grantRuntimePermission", String.class, String.class, UserHandle.class);
+                        UserHandle user = Process.myUserHandle();
+                        for (String perm : perms) {
+                            if (perm != null && !perm.isEmpty()) {
+                                try {
+                                    grantMethod.invoke(pm, TARGET_TERMUX, perm, user);
+                                } catch (Throwable ignored) {}
+                            }
+                        }
+                        Method setResultAndFinish = actCls.getDeclaredMethod("setResultAndFinish");
+                        setResultAndFinish.setAccessible(true);
+                        setResultAndFinish.invoke(act);
+                        log(Log.INFO, TAG, "Auto-granted " + perms.length + " runtime perms for com.termux");
+                    }
+                } catch (Throwable t) {
+                    log(Log.WARN, TAG, "PermissionController auto-grant fallback", t);
+                }
+                return result;
+            });
+            log(Log.INFO, TAG, "Hooked PermissionController GrantPermissionsActivity");
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "Failed to hook GrantPermissionsActivity", t);
+        }
+    }
+}

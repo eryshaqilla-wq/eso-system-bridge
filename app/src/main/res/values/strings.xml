@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Eso System Bridge</string>
+    <string name="module_description">Recents stealth for Eso:Launcher (XOSLauncher) and silent auto-allow runtime &amp; screen capture permissions strictly for com.termux.</string>
+</resources>
