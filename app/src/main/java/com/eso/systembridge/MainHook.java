@@ -10,6 +10,7 @@ import android.os.Process;
 import android.os.UserHandle;
 import android.util.Log;
 
+import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.List;
@@ -40,39 +41,88 @@ public class MainHook extends XposedModule {
 
     private void hookXosLauncher(ClassLoader cl) {
         try {
-            Class<?> deviceStateCls = Class.forName(
-                    "com.android.quickstep.src.com.android.quickstep.q5", false, cl);
-            for (Method m : deviceStateCls.getDeclaredMethods()) {
-                if ("O".equals(m.getName())
-                        && m.getParameterCount() == 1
-                        && ActivityManager.RunningTaskInfo.class.isAssignableFrom(m.getParameterTypes()[0])
-                        && m.getReturnType() == boolean.class) {
-                    hook(m).intercept(chain -> {
-                        try {
-                            if (BridgePrefs.isEnabled(null, BridgePrefs.KEY_QUICK_SWITCH_BLOCK, false)) {
-                                return Boolean.TRUE;
-                            }
-                            List<Object> args = chain.getArgs();
-                            if (args != null && !args.isEmpty()
-                                    && args.get(0) instanceof ActivityManager.RunningTaskInfo) {
-                                ActivityManager.RunningTaskInfo task =
-                                        (ActivityManager.RunningTaskInfo) args.get(0);
-                                if (task.topActivity != null
-                                        && TARGET_TERMUX.equals(task.topActivity.getPackageName())
-                                        && BridgePrefs.isEnabled(null, BridgePrefs.KEY_RECENTS_STEALTH, true)) {
-                                    return Boolean.TRUE;
+            Class<?> m1Cls = Class.forName(
+                    "com.android.quickstep.src.com.android.quickstep.util.m1", false, cl);
+            Class<?> cbCls = Class.forName(
+                    "com.android.quickstep.src.com.android.quickstep.util.m1$c", false, cl);
+            Method buildParams = m1Cls.getDeclaredMethod("b", cbCls);
+
+            Field fProgress = m1Cls.getDeclaredField("f31617a");
+            fProgress.setAccessible(true);
+            Field fTargetSet = m1Cls.getDeclaredField("f31620d");
+            fTargetSet.setAccessible(true);
+
+            Class<?> a6Cls = Class.forName(
+                    "com.android.quickstep.src.com.android.quickstep.a6", false, cl);
+            Field fApps = a6Cls.getDeclaredField("f30662b");
+            fApps.setAccessible(true);
+
+            Class<?> targetCls = Class.forName(
+                    "com.android.systemui.shared.system.RemoteAnimationTargetCompat", false, cl);
+            Field fActivityType = targetCls.getField("activityType");
+            Field fTaskInfo = targetCls.getField("taskInfo");
+
+            Class<?> spCls = Class.forName(
+                    "com.android.systemui.shared.system.SyncRtSurfaceTransactionApplierCompat$SurfaceParams",
+                    false, cl);
+            Field fAlpha = spCls.getField("alpha");
+            fAlpha.setAccessible(true);
+
+            hook(buildParams).intercept(chain -> {
+                Object result = chain.proceed();
+                try {
+                    if (result == null || !result.getClass().isArray()) {
+                        return result;
+                    }
+                    if (!BridgePrefs.isEnabled(null, BridgePrefs.KEY_RECENTS_STEALTH, true)) {
+                        return result;
+                    }
+                    Object self = chain.getThisObject();
+                    if (self == null || fProgress.getFloat(self) <= 0.01f) {
+                        return result;
+                    }
+                    Object a6Obj = fTargetSet.get(self);
+                    if (a6Obj == null) {
+                        return result;
+                    }
+                    Object appsArr = fApps.get(a6Obj);
+                    if (appsArr == null || !appsArr.getClass().isArray()) {
+                        return result;
+                    }
+                    int count = Math.min(Array.getLength(appsArr), Array.getLength(result));
+                    for (int i = 0; i < count; i++) {
+                        Object target = Array.get(appsArr, i);
+                        if (target == null) {
+                            continue;
+                        }
+                        int actType = fActivityType.getInt(target);
+                        if (actType == 2 || actType == 3) {
+                            continue;
+                        }
+                        Object taskObj = fTaskInfo.get(target);
+                        if (taskObj instanceof ActivityManager.RunningTaskInfo) {
+                            ActivityManager.RunningTaskInfo info =
+                                    (ActivityManager.RunningTaskInfo) taskObj;
+                            boolean isTermux = (info.topActivity != null
+                                    && TARGET_TERMUX.equals(info.topActivity.getPackageName()))
+                                    || (info.baseActivity != null
+                                    && TARGET_TERMUX.equals(info.baseActivity.getPackageName()));
+                            if (isTermux) {
+                                Object sp = Array.get(result, i);
+                                if (sp != null) {
+                                    fAlpha.setFloat(sp, 0.0f);
                                 }
                             }
-                        } catch (Throwable t) {
-                            log(Log.WARN, TAG, "XOSLauncher O() guard fallback", t);
                         }
-                        return chain.proceed();
-                    });
+                    }
+                } catch (Throwable t) {
+                    log(Log.WARN, TAG, "XOSLauncher m1.b preview stealth fallback", t);
                 }
-            }
-            log(Log.INFO, TAG, "Hooked XOSLauncher Recents stealth for com.termux");
+                return result;
+            });
+            log(Log.INFO, TAG, "Hooked XOSLauncher m1.b Recents preview stealth for com.termux");
         } catch (Throwable t) {
-            log(Log.WARN, TAG, "Failed to hook XOSLauncher", t);
+            log(Log.WARN, TAG, "Failed to hook XOSLauncher m1.b", t);
         }
     }
 
