@@ -10,8 +10,6 @@ import android.os.Process;
 import android.os.UserHandle;
 import android.util.Log;
 
-import androidx.annotation.NonNull;
-
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.List;
@@ -24,7 +22,7 @@ public class MainHook extends XposedModule {
     private static final String TARGET_TERMUX = "com.termux";
 
     @Override
-    public void onPackageReady(@NonNull PackageReadyParam param) {
+    public void onPackageReady(PackageReadyParam param) {
         String pkg = param.getPackageName();
         ClassLoader cl = param.getClassLoader();
         if ("com.transsion.XOSLauncher".equals(pkg)) {
