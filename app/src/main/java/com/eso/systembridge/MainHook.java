@@ -50,6 +50,16 @@ public class MainHook extends XposedModule {
         }
     }
 
+    private static Field findFieldByType(Class<?> cls, Class<?> fieldType) {
+        for (Field f : cls.getDeclaredFields()) {
+            if (fieldType.equals(f.getType())) {
+                f.setAccessible(true);
+                return f;
+            }
+        }
+        return null;
+    }
+
     private void hookXosLauncher(ClassLoader cl) {
         try {
             Class<?> m1Cls = Class.forName(
@@ -57,19 +67,23 @@ public class MainHook extends XposedModule {
             Class<?> cbCls = Class.forName(
                     "com.android.quickstep.src.com.android.quickstep.util.m1$c", false, cl);
             Method buildParams = m1Cls.getDeclaredMethod("b", cbCls);
-
-            Field fProgress = m1Cls.getDeclaredField("f31617a");
-            fProgress.setAccessible(true);
-            Field fTargetSet = m1Cls.getDeclaredField("f31620d");
-            fTargetSet.setAccessible(true);
+            Method getProgress = m1Cls.getDeclaredMethod("d");
+            getProgress.setAccessible(true);
 
             Class<?> a6Cls = Class.forName(
                     "com.android.quickstep.src.com.android.quickstep.a6", false, cl);
-            Field fApps = a6Cls.getDeclaredField("f30662b");
-            fApps.setAccessible(true);
+            Field fTargetSet = findFieldByType(m1Cls, a6Cls);
 
             Class<?> targetCls = Class.forName(
                     "com.android.systemui.shared.system.RemoteAnimationTargetCompat", false, cl);
+            Class<?> targetArrCls = Array.newInstance(targetCls, 0).getClass();
+            Field fApps = findFieldByType(a6Cls, targetArrCls);
+
+            if (fTargetSet == null || fApps == null) {
+                Log.w(TAG, "Missing m1/a6 fields: targetSet=" + fTargetSet + " apps=" + fApps);
+                return;
+            }
+
             Field fActivityType = targetCls.getField("activityType");
             Field fTaskInfo = targetCls.getField("taskInfo");
 
@@ -93,7 +107,7 @@ public class MainHook extends XposedModule {
                         return result;
                     }
                     Object self = chain.getThisObject();
-                    if (self == null || fProgress.getFloat(self) <= 0.0f) {
+                    if (self == null || ((Float) getProgress.invoke(self)) <= 0.0f) {
                         return result;
                     }
                     Object a6Obj = fTargetSet.get(self);
