@@ -1,0 +1,120 @@
+package com.eso.systembridge;
+
+import android.app.Activity;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
+
+public class MainActivity extends Activity {
+
+    private static final class ToggleItem {
+        final String key;
+        final String title;
+        final String subtitle;
+        final boolean defVal;
+
+        ToggleItem(String key, String title, String subtitle, boolean defVal) {
+            this.key = key;
+            this.title = title;
+            this.subtitle = subtitle;
+            this.defVal = defVal;
+        }
+    }
+
+    private static final ToggleItem[] ITEMS = new ToggleItem[]{
+            new ToggleItem(
+                    BridgePrefs.KEY_RECENTS_STEALTH,
+                    "Recents & Gestur Bawah (com.termux)",
+                    "Kunci swipe-up & quick-switch saat berada di Termux",
+                    true),
+            new ToggleItem(
+                    BridgePrefs.KEY_QUICK_SWITCH_BLOCK,
+                    "Blokir Quick-Switch Global",
+                    "Matikan gestur geser bar bawah untuk semua aplikasi",
+                    false),
+            new ToggleItem(
+                    BridgePrefs.KEY_AUTO_MEDIA_PROJECTION,
+                    "Auto-Allow MediaProjection",
+                    "Izinkan rekam/capture layar otomatis untuk com.termux",
+                    true),
+            new ToggleItem(
+                    BridgePrefs.KEY_AUTO_PERMISSIONS,
+                    "Auto-Allow Runtime Permissions",
+                    "Izinkan dialog izin Android otomatis untuk com.termux",
+                    true),
+            new ToggleItem(
+                    BridgePrefs.KEY_ANTI_KILL,
+                    "XOS Anti-Kill & Anti-Hibernate",
+                    "Blokir BatteryLab & XOSLauncher agar tidak membunuh com.termux / com.eso.*",
+                    true)
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Color.parseColor("#0D1117"));
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(pad, pad, pad, pad);
+
+        TextView header = new TextView(this);
+        header.setText("Eso System Bridge");
+        header.setTextColor(Color.WHITE);
+        header.setTextSize(22f);
+        root.addView(header);
+
+        TextView sub = new TextView(this);
+        sub.setText("Saklar live (tanpa reboot). Sinkron dengan settings global.");
+        sub.setTextColor(Color.parseColor("#8B949E"));
+        sub.setTextSize(13f);
+        sub.setPadding(0, pad / 4, 0, pad);
+        root.addView(sub);
+
+        for (ToggleItem item : ITEMS) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setPadding(0, pad / 2, 0, pad / 2);
+
+            LinearLayout textCol = new LinearLayout(this);
+            textCol.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams colParams = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            textCol.setLayoutParams(colParams);
+
+            TextView title = new TextView(this);
+            title.setText(item.title);
+            title.setTextColor(Color.WHITE);
+            title.setTextSize(16f);
+            textCol.addView(title);
+
+            TextView desc = new TextView(this);
+            desc.setText(item.subtitle);
+            desc.setTextColor(Color.parseColor("#8B949E"));
+            desc.setTextSize(12f);
+            textCol.addView(desc);
+
+            Switch sw = new Switch(this);
+            sw.setChecked(BridgePrefs.isEnabled(this, item.key, item.defVal));
+            sw.setOnCheckedChangeListener((btn, isChecked) -> {
+                if (!BridgePrefs.setEnabled(this, item.key, isChecked)) {
+                    Toast.makeText(this, "Gagal menyimpan " + item.key, Toast.LENGTH_SHORT).show();
+                }
+            });
+
+            row.addView(textCol);
+            row.addView(sw);
+            root.addView(row);
+        }
+
+        scroll.addView(root);
+        setContentView(scroll);
+    }
+}

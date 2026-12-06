@@ -49,13 +49,17 @@ public class MainHook extends XposedModule {
                         && m.getReturnType() == boolean.class) {
                     hook(m).intercept(chain -> {
                         try {
+                            if (BridgePrefs.isEnabled(null, BridgePrefs.KEY_QUICK_SWITCH_BLOCK, false)) {
+                                return Boolean.TRUE;
+                            }
                             List<Object> args = chain.getArgs();
                             if (args != null && !args.isEmpty()
                                     && args.get(0) instanceof ActivityManager.RunningTaskInfo) {
                                 ActivityManager.RunningTaskInfo task =
                                         (ActivityManager.RunningTaskInfo) args.get(0);
                                 if (task.topActivity != null
-                                        && TARGET_TERMUX.equals(task.topActivity.getPackageName())) {
+                                        && TARGET_TERMUX.equals(task.topActivity.getPackageName())
+                                        && BridgePrefs.isEnabled(null, BridgePrefs.KEY_RECENTS_STEALTH, true)) {
                                     return Boolean.TRUE;
                                 }
                             }
@@ -82,6 +86,9 @@ public class MainHook extends XposedModule {
                 try {
                     Activity act = (Activity) chain.getThisObject();
                     if (act == null || act.isFinishing()) {
+                        return result;
+                    }
+                    if (!BridgePrefs.isEnabled(act, BridgePrefs.KEY_AUTO_MEDIA_PROJECTION, true)) {
                         return result;
                     }
                     String callingPkg = act.getCallingPackage();
@@ -123,6 +130,9 @@ public class MainHook extends XposedModule {
                 try {
                     Activity act = (Activity) chain.getThisObject();
                     if (act == null || act.isFinishing()) {
+                        return result;
+                    }
+                    if (!BridgePrefs.isEnabled(act, BridgePrefs.KEY_AUTO_PERMISSIONS, true)) {
                         return result;
                     }
                     Field fTarget = actCls.getDeclaredField("mTargetPackage");
@@ -180,7 +190,9 @@ public class MainHook extends XposedModule {
             Method forceStop = tranAmCls.getDeclaredMethod("forceStopPackage", String.class);
             hook(forceStop).intercept(chain -> {
                 List<Object> args = chain.getArgs();
-                if (args != null && !args.isEmpty() && isProtectedPackage(args.get(0))) {
+                if (args != null && !args.isEmpty()
+                        && isProtectedPackage(args.get(0))
+                        && BridgePrefs.isEnabled(null, BridgePrefs.KEY_ANTI_KILL, true)) {
                     log(Log.INFO, TAG, "Blocked BatteryLab TranActivityManager.forceStopPackage for " + args.get(0));
                     return null;
                 }
@@ -199,7 +211,9 @@ public class MainHook extends XposedModule {
                     Method m = ActivityManager.class.getDeclaredMethod(methodName, String.class);
                     hook(m).intercept(chain -> {
                         List<Object> args = chain.getArgs();
-                        if (args != null && !args.isEmpty() && isProtectedPackage(args.get(0))) {
+                        if (args != null && !args.isEmpty()
+                                && isProtectedPackage(args.get(0))
+                                && BridgePrefs.isEnabled(null, BridgePrefs.KEY_ANTI_KILL, true)) {
                             log(Log.INFO, TAG, "Blocked " + hostPkg + " " + methodName + " for " + args.get(0));
                             return null;
                         }
