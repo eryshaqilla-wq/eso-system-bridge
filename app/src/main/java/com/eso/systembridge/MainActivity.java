@@ -32,6 +32,11 @@ public class MainActivity extends Activity {
                     "Sembunyikan live preview Termux saat geser pelan ke atas (swipe-up tetap normal)",
                     true),
             new ToggleItem(
+                    BridgePrefs.KEY_QUICK_SWITCH_BLOCK,
+                    "Blokir Quick-Switch (Geser Kiri/Kanan)",
+                    "Matikan gestur geser bar bawah antar-app tanpa mengganggu swipe-up",
+                    false),
+            new ToggleItem(
                     BridgePrefs.KEY_AUTO_MEDIA_PROJECTION,
                     "Auto-Allow MediaProjection",
                     "Izinkan rekam/capture layar otomatis untuk com.termux",

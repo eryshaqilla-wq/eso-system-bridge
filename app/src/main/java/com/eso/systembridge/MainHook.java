@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.os.Process;
 import android.os.UserHandle;
 import android.util.Log;
+import android.view.MotionEvent;
 
 import java.lang.reflect.Array;
 import java.lang.reflect.Field;
@@ -22,12 +23,22 @@ public class MainHook extends XposedModule {
     private static final String TAG = "EsoSystemBridge";
     private static final String TARGET_TERMUX = "com.termux";
 
+    public MainHook() {
+    }
+
+    @Override
+    public void onModuleLoaded(ModuleLoadedParam param) {
+        Log.i(TAG, "Module loaded in process: " + param.getProcessName());
+    }
+
     @Override
     public void onPackageReady(PackageReadyParam param) {
         String pkg = param.getPackageName();
         ClassLoader cl = param.getClassLoader();
+        Log.i(TAG, "onPackageReady: " + pkg);
         if ("com.transsion.XOSLauncher".equals(pkg)) {
             hookXosLauncher(cl);
+            hookQuickSwitchOnly(cl);
             hookForceStopProtection(cl, pkg);
         } else if ("com.transsion.batterylab".equals(pkg)) {
             hookBatteryLab(cl);
@@ -67,6 +78,10 @@ public class MainHook extends XposedModule {
                     false, cl);
             Field fAlpha = spCls.getField("alpha");
             fAlpha.setAccessible(true);
+            Field fVisible = spCls.getField("visible");
+            fVisible.setAccessible(true);
+            Field fFlags = spCls.getDeclaredField("flags");
+            fFlags.setAccessible(true);
 
             hook(buildParams).intercept(chain -> {
                 Object result = chain.proceed();
@@ -78,7 +93,7 @@ public class MainHook extends XposedModule {
                         return result;
                     }
                     Object self = chain.getThisObject();
-                    if (self == null || fProgress.getFloat(self) <= 0.01f) {
+                    if (self == null || fProgress.getFloat(self) <= 0.0f) {
                         return result;
                     }
                     Object a6Obj = fTargetSet.get(self);
@@ -111,18 +126,39 @@ public class MainHook extends XposedModule {
                                 Object sp = Array.get(result, i);
                                 if (sp != null) {
                                     fAlpha.setFloat(sp, 0.0f);
+                                    fVisible.setBoolean(sp, false);
+                                    fFlags.setInt(sp, fFlags.getInt(sp) | 65);
                                 }
                             }
                         }
                     }
                 } catch (Throwable t) {
-                    log(Log.WARN, TAG, "XOSLauncher m1.b preview stealth fallback", t);
+                    Log.w(TAG, "XOSLauncher m1.b preview stealth fallback", t);
                 }
                 return result;
             });
-            log(Log.INFO, TAG, "Hooked XOSLauncher m1.b Recents preview stealth for com.termux");
+            Log.i(TAG, "Hooked XOSLauncher m1.b Recents preview stealth for com.termux");
         } catch (Throwable t) {
-            log(Log.WARN, TAG, "Failed to hook XOSLauncher m1.b", t);
+            Log.w(TAG, "Failed to hook XOSLauncher m1.b", t);
+        }
+    }
+
+    private void hookQuickSwitchOnly(ClassLoader cl) {
+        try {
+            Class<?> q5Cls = Class.forName(
+                    "com.android.quickstep.src.com.android.quickstep.q5", false, cl);
+            Method disableHoriz = q5Cls.getDeclaredMethod("W", MotionEvent.class);
+            hook(disableHoriz).intercept(chain -> {
+                try {
+                    if (BridgePrefs.isEnabled(null, BridgePrefs.KEY_QUICK_SWITCH_BLOCK, false)) {
+                        return Boolean.TRUE;
+                    }
+                } catch (Throwable ignored) {}
+                return chain.proceed();
+            });
+            Log.i(TAG, "Hooked XOSLauncher q5.W horizontal Quick-Switch toggle");
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook XOSLauncher q5.W", t);
         }
     }
 
