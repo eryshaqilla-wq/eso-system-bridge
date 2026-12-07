@@ -69,8 +69,6 @@ public class MainHook extends XposedModule {
             Class<?> cbCls = Class.forName(
                     "com.android.quickstep.src.com.android.quickstep.util.m1$c", false, cl);
             Method buildParams = m1Cls.getDeclaredMethod("b", cbCls);
-            Method getProgress = m1Cls.getDeclaredMethod("d");
-            getProgress.setAccessible(true);
 
             Class<?> a6Cls = Class.forName(
                     "com.android.quickstep.src.com.android.quickstep.a6", false, cl);
@@ -112,10 +110,6 @@ public class MainHook extends XposedModule {
                     }
                     Object self = chain.getThisObject();
                     if (self == null) {
-                        return result;
-                    }
-                    float prog = (Float) getProgress.invoke(self);
-                    if (prog <= 0.0f) {
                         return result;
                     }
                     Object a6Obj = fTargetSet.get(self);
@@ -164,7 +158,7 @@ public class MainHook extends XposedModule {
                             }
                         }
                         if (shouldLog) {
-                            Log.i(TAG, "m1.b prog=" + prog + " i=" + i + " actType=" + actType
+                            Log.i(TAG, "m1.b i=" + i + " actType=" + actType
                                     + " tid=" + tid + " termuxTid=" + termuxTaskId
                                     + " notRec=" + notInRecents + " isTermux=" + isTermux
                                     + " hasTaskInfo=" + (taskObj != null));
