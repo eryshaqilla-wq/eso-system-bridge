@@ -3,19 +3,25 @@ package com.eso.systembridge;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Process;
 import android.os.UserHandle;
 import android.util.Log;
 import android.view.MotionEvent;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.github.libxposed.api.XposedModule;
 
@@ -23,6 +29,10 @@ public class MainHook extends XposedModule {
 
     private static final String TAG = "EsoSystemBridge";
     private static final String TARGET_TERMUX = "com.termux";
+    private static final String ACTION_UNLOCK = "com.eso.systembridge.ACTION_UNLOCK";
+    private static volatile boolean sUnlocking = false;
+    private static volatile WeakReference<Object> sMediatorRef = new WeakReference<>(null);
+    private static final AtomicBoolean sUnlockReceiverRegistered = new AtomicBoolean(false);
 
     public MainHook() {
     }
@@ -45,6 +55,7 @@ public class MainHook extends XposedModule {
             hookBatteryLab(cl);
         } else if ("com.android.systemui".equals(pkg)) {
             hookSystemUiMediaProjection(cl);
+            hookSystemUiKeyguard(cl);
         } else if ("com.google.android.permissioncontroller".equals(pkg)
                 || "com.android.permissioncontroller".equals(pkg)) {
             hookPermissionController(cl);
@@ -255,6 +266,81 @@ public class MainHook extends XposedModule {
             log(Log.INFO, TAG, "Hooked SystemUI MediaProjectionPermissionActivity");
         } catch (Throwable t) {
             log(Log.WARN, TAG, "Failed to hook MediaProjectionPermissionActivity", t);
+        }
+    }
+
+    private void hookSystemUiKeyguard(ClassLoader cl) {
+        try {
+            Class<?> kvmCls = Class.forName(
+                    "com.android.systemui.keyguard.KeyguardViewMediator", false, cl);
+            Class<?> cbCls = Class.forName(
+                    "com.android.internal.policy.IKeyguardDismissCallback", false, cl);
+            Method isSecure = kvmCls.getDeclaredMethod("isSecure");
+            Method doKeyguard = kvmCls.getDeclaredMethod("doKeyguardLocked", Bundle.class);
+            Method dismiss = kvmCls.getDeclaredMethod("dismiss", cbCls, CharSequence.class);
+            Field fContext = kvmCls.getDeclaredField("mContext");
+            fContext.setAccessible(true);
+
+            hook(isSecure).intercept(chain -> {
+                try {
+                    if (sUnlocking && BridgePrefs.isEnabled(null, BridgePrefs.KEY_ONDEMAND_UNLOCK, true)) {
+                        return Boolean.FALSE;
+                    }
+                } catch (Throwable ignored) {}
+                return chain.proceed();
+            });
+
+            hook(doKeyguard).intercept(chain -> {
+                try {
+                    Object self = chain.getThisObject();
+                    if (self != null) {
+                        sMediatorRef = new WeakReference<>(self);
+                        if (sUnlockReceiverRegistered.compareAndSet(false, true)) {
+                            Context ctx = (Context) fContext.get(self);
+                            if (ctx != null) {
+                                Handler mainHandler = new Handler(Looper.getMainLooper());
+                                BroadcastReceiver rx = new BroadcastReceiver() {
+                                    @Override
+                                    public void onReceive(Context c, Intent intent) {
+                                        try {
+                                            if (!BridgePrefs.isEnabled(c, BridgePrefs.KEY_ONDEMAND_UNLOCK, true)) {
+                                                return;
+                                            }
+                                            Object med = sMediatorRef.get();
+                                            if (med == null) {
+                                                return;
+                                            }
+                                            mainHandler.post(() -> {
+                                                sUnlocking = true;
+                                                try {
+                                                    dismiss.invoke(med, null, null);
+                                                    Log.i(TAG, "On-demand Keyguard dismiss triggered");
+                                                } catch (Throwable t) {
+                                                    Log.w(TAG, "Keyguard dismiss failed", t);
+                                                } finally {
+                                                    mainHandler.postDelayed(() -> sUnlocking = false, 500L);
+                                                }
+                                            });
+                                        } catch (Throwable t) {
+                                            Log.w(TAG, "Unlock receiver error", t);
+                                        }
+                                    }
+                                };
+                                ctx.registerReceiver(rx, new IntentFilter(ACTION_UNLOCK),
+                                        "android.permission.WRITE_SECURE_SETTINGS", mainHandler,
+                                        Context.RECEIVER_EXPORTED);
+                                Log.i(TAG, "Registered On-Demand Keyguard unlock receiver");
+                            }
+                        }
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "Keyguard doKeyguardLocked hook fallback", t);
+                }
+                return chain.proceed();
+            });
+            Log.i(TAG, "Hooked SystemUI KeyguardViewMediator");
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook KeyguardViewMediator", t);
         }
     }
 

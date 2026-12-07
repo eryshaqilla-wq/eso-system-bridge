@@ -12,6 +12,7 @@ public final class BridgePrefs {
     public static final String KEY_AUTO_MEDIA_PROJECTION = "eso_auto_mediaprojection";
     public static final String KEY_AUTO_PERMISSIONS = "eso_auto_permissions";
     public static final String KEY_ANTI_KILL = "eso_anti_kill";
+    public static final String KEY_ONDEMAND_UNLOCK = "eso_ondemand_unlock";
 
     private BridgePrefs() {}
 

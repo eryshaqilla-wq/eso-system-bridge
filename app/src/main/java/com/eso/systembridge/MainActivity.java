@@ -50,6 +50,11 @@ public class MainActivity extends Activity {
                     BridgePrefs.KEY_ANTI_KILL,
                     "XOS Anti-Kill & Anti-Hibernate",
                     "Blokir BatteryLab & XOSLauncher agar tidak membunuh com.termux / com.eso.*",
+                    true),
+            new ToggleItem(
+                    BridgePrefs.KEY_ONDEMAND_UNLOCK,
+                    "On-Demand Unlock (SystemUI)",
+                    "Izinkan root/Termux membuka lockscreen instan (setelah 1x unlock awal)",
                     true)
     };
 
