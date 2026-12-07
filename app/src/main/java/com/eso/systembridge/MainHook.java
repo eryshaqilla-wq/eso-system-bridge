@@ -23,7 +23,6 @@ public class MainHook extends XposedModule {
 
     private static final String TAG = "EsoSystemBridge";
     private static final String TARGET_TERMUX = "com.termux";
-    private static volatile long sLastTraceMs = 0L;
 
     public MainHook() {
     }
@@ -123,18 +122,13 @@ public class MainHook extends XposedModule {
                     int count = Math.min(Array.getLength(appsArr), Array.getLength(result));
                     int termuxTaskId = -1;
                     boolean termuxOnTop = false;
-                    long now = System.currentTimeMillis();
-                    boolean shouldLog = (now - sLastTraceMs) > 500L;
-                    if (shouldLog) {
-                        sLastTraceMs = now;
-                    }
                     for (int i = 0; i < count; i++) {
                         Object target = Array.get(appsArr, i);
                         if (target == null) {
                             continue;
                         }
                         int actType = fActivityType.getInt(target);
-                        if (actType == 2 || actType == 3) {
+                        if (actType == 3) {
                             continue;
                         }
                         boolean isTermux = false;
@@ -156,12 +150,6 @@ public class MainHook extends XposedModule {
                             if (termuxOnTop && (tid == termuxTaskId || notInRecents)) {
                                 isTermux = true;
                             }
-                        }
-                        if (shouldLog) {
-                            Log.i(TAG, "m1.b i=" + i + " actType=" + actType
-                                    + " tid=" + tid + " termuxTid=" + termuxTaskId
-                                    + " notRec=" + notInRecents + " isTermux=" + isTermux
-                                    + " hasTaskInfo=" + (taskObj != null));
                         }
                         if (isTermux) {
                             Object sp = Array.get(result, i);
