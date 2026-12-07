@@ -30,7 +30,6 @@ public class MainHook extends XposedModule {
     private static final String TAG = "EsoSystemBridge";
     private static final String TARGET_TERMUX = "com.termux";
     private static final String ACTION_UNLOCK = "com.eso.systembridge.ACTION_UNLOCK";
-    private static volatile boolean sUnlocking = false;
     private static volatile WeakReference<Object> sMediatorRef = new WeakReference<>(null);
     private static final AtomicBoolean sUnlockReceiverRegistered = new AtomicBoolean(false);
 
@@ -276,20 +275,8 @@ public class MainHook extends XposedModule {
         try {
             Class<?> kvmCls = Class.forName(
                     "com.android.systemui.keyguard.KeyguardViewMediator", false, cl);
-            Class<?> cbCls = Class.forName(
-                    "com.android.internal.policy.IKeyguardDismissCallback", false, cl);
-            Method isSecure = kvmCls.getDeclaredMethod("isSecure");
             Method doKeyguard = kvmCls.getDeclaredMethod("doKeyguardLocked", Bundle.class);
-            Method dismiss = kvmCls.getDeclaredMethod("dismiss", cbCls, CharSequence.class);
-
-            hook(isSecure).intercept(chain -> {
-                try {
-                    if (sUnlocking && BridgePrefs.isEnabled(null, BridgePrefs.KEY_ONDEMAND_UNLOCK, true)) {
-                        return Boolean.FALSE;
-                    }
-                } catch (Throwable ignored) {}
-                return chain.proceed();
-            });
+            Method tryKeyguardDone = kvmCls.getDeclaredMethod("tryKeyguardDone");
 
             hook(doKeyguard).intercept(chain -> {
                 try {
@@ -312,14 +299,11 @@ public class MainHook extends XposedModule {
                                                 return;
                                             }
                                             mainHandler.post(() -> {
-                                                sUnlocking = true;
                                                 try {
-                                                    dismiss.invoke(med, null, null);
-                                                    Log.i(TAG, "On-demand Keyguard dismiss triggered");
+                                                    tryKeyguardDone.invoke(med);
+                                                    Log.i(TAG, "On-demand tryKeyguardDone triggered");
                                                 } catch (Throwable t) {
-                                                    Log.w(TAG, "Keyguard dismiss failed", t);
-                                                } finally {
-                                                    mainHandler.postDelayed(() -> sUnlocking = false, 500L);
+                                                    Log.w(TAG, "tryKeyguardDone failed", t);
                                                 }
                                             });
                                         } catch (Throwable t) {
