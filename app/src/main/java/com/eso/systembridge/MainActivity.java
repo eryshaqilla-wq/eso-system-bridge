@@ -3,6 +3,9 @@ package com.eso.systembridge;
 import android.app.Activity;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.text.InputType;
+import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -55,14 +58,20 @@ public class MainActivity extends Activity {
                     BridgePrefs.KEY_ONDEMAND_UNLOCK,
                     "On-Demand Unlock (SystemUI)",
                     "Izinkan root/Termux membuka lockscreen instan (setelah 1x unlock awal)",
-                    true)
+                    true),
+            new ToggleItem(
+                    BridgePrefs.KEY_WIFI_UNLOCK,
+                    "Auto-Unlock di Wi-Fi Terpercaya",
+                    "Lewati pola/sidik jari selama tersambung ke SSID di bawah (setelah 1x unlock awal)",
+                    false)
     };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+        float density = getResources().getDisplayMetrics().density;
+        int pad = Math.round(20 * density);
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Color.parseColor("#0D1117"));
 
@@ -118,6 +127,64 @@ public class MainActivity extends Activity {
             row.addView(sw);
             root.addView(row);
         }
+
+        LinearLayout wifiBox = new LinearLayout(this);
+        wifiBox.setOrientation(LinearLayout.VERTICAL);
+        wifiBox.setPadding(Math.round(12 * density), pad / 3, 0, pad);
+
+        EditText ssidInput = new EditText(this);
+        ssidInput.setHint("SSID Wi-Fi terpercaya (pisah koma, misal: Rumah,Kantor)");
+        ssidInput.setHintTextColor(Color.parseColor("#6E7681"));
+        ssidInput.setTextColor(Color.WHITE);
+        ssidInput.setBackgroundColor(Color.parseColor("#161B22"));
+        int inputPad = Math.round(10 * density);
+        ssidInput.setPadding(inputPad, inputPad, inputPad, inputPad);
+        ssidInput.setInputType(InputType.TYPE_CLASS_TEXT);
+        ssidInput.setText(BridgePrefs.getString(this, BridgePrefs.KEY_TRUSTED_WIFI_SSIDS, ""));
+        wifiBox.addView(ssidInput);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setPadding(0, Math.round(8 * density), 0, 0);
+
+        Button btnAddCurrent = new Button(this);
+        btnAddCurrent.setText("+ Wi-Fi Sekarang");
+        btnAddCurrent.setOnClickListener(v -> {
+            String ssid = BridgePrefs.getCurrentWifiSsid(this);
+            if (ssid.isEmpty()) {
+                Toast.makeText(this, "Wi-Fi tidak tersambung / izin lokasi belum aktif", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String cur = ssidInput.getText().toString().trim();
+            boolean exists = false;
+            for (String p : cur.split(",")) {
+                if (p.trim().equals(ssid)) {
+                    exists = true;
+                    break;
+                }
+            }
+            String next = cur.isEmpty() ? ssid : (exists ? cur : cur + "," + ssid);
+            ssidInput.setText(next);
+            if (BridgePrefs.setString(this, BridgePrefs.KEY_TRUSTED_WIFI_SSIDS, next)) {
+                Toast.makeText(this, "Ditambahkan: " + ssid, Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        Button btnSaveSsid = new Button(this);
+        btnSaveSsid.setText("Simpan SSID");
+        btnSaveSsid.setOnClickListener(v -> {
+            String val = ssidInput.getText().toString().trim();
+            if (BridgePrefs.setString(this, BridgePrefs.KEY_TRUSTED_WIFI_SSIDS, val)) {
+                Toast.makeText(this, "SSID tersimpan", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "Gagal menyimpan SSID", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        btnRow.addView(btnAddCurrent);
+        btnRow.addView(btnSaveSsid);
+        wifiBox.addView(btnRow);
+        root.addView(wifiBox);
 
         scroll.addView(root);
         setContentView(scroll);

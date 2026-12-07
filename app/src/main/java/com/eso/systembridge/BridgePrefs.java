@@ -1,6 +1,11 @@
 package com.eso.systembridge;
 
 import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
 import android.provider.Settings;
 
 import java.lang.reflect.Method;
@@ -13,6 +18,8 @@ public final class BridgePrefs {
     public static final String KEY_AUTO_PERMISSIONS = "eso_auto_permissions";
     public static final String KEY_ANTI_KILL = "eso_anti_kill";
     public static final String KEY_ONDEMAND_UNLOCK = "eso_ondemand_unlock";
+    public static final String KEY_WIFI_UNLOCK = "eso_wifi_unlock";
+    public static final String KEY_TRUSTED_WIFI_SSIDS = "eso_trusted_wifi_ssids";
 
     private BridgePrefs() {}
 
@@ -57,5 +64,107 @@ public final class BridgePrefs {
         } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    public static String getString(Context ctx, String key, String defaultValue) {
+        Context target = ctx != null ? ctx : resolveAppContext();
+        if (target == null) {
+            return defaultValue;
+        }
+        try {
+            String val = Settings.Global.getString(target.getContentResolver(), key);
+            return val != null ? val : defaultValue;
+        } catch (Throwable ignored) {
+            return defaultValue;
+        }
+    }
+
+    public static boolean setString(Context ctx, String key, String value) {
+        String safe = value != null ? value.trim() : "";
+        if (ctx != null) {
+            try {
+                if (Settings.Global.putString(ctx.getContentResolver(), key, safe)) {
+                    return true;
+                }
+            } catch (Throwable ignored) {}
+        }
+        try {
+            String escaped = safe.replace("'", "'\\''");
+            Process p = Runtime.getRuntime().exec(
+                    new String[]{"su", "-c", "settings put global " + key + " '" + escaped + "'"});
+            return p.waitFor() == 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static String getCurrentWifiSsid(Context ctx) {
+        Context target = ctx != null ? ctx : resolveAppContext();
+        if (target == null) {
+            return "";
+        }
+        try {
+            ConnectivityManager cm =
+                    (ConnectivityManager) target.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) {
+                Network active = cm.getActiveNetwork();
+                if (active != null) {
+                    NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+                    if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                        Object ti = caps.getTransportInfo();
+                        if (ti instanceof WifiInfo) {
+                            String s = cleanSsid(((WifiInfo) ti).getSSID());
+                            if (!s.isEmpty()) {
+                                return s;
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        try {
+            WifiManager wm = (WifiManager) target.getApplicationContext()
+                    .getSystemService(Context.WIFI_SERVICE);
+            if (wm != null) {
+                @SuppressWarnings("deprecation")
+                WifiInfo info = wm.getConnectionInfo();
+                if (info != null) {
+                    return cleanSsid(info.getSSID());
+                }
+            }
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
+    private static String cleanSsid(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String s = raw.trim();
+        if (s.startsWith("\"") && s.endsWith("\"") && s.length() >= 2) {
+            s = s.substring(1, s.length() - 1);
+        }
+        if ("<unknown ssid>".equalsIgnoreCase(s)) {
+            return "";
+        }
+        return s;
+    }
+
+    public static boolean isTrustedWifiConnected(Context ctx) {
+        String configured = getString(ctx, KEY_TRUSTED_WIFI_SSIDS, "");
+        if (configured.isEmpty()) {
+            return false;
+        }
+        String current = getCurrentWifiSsid(ctx);
+        if (current.isEmpty()) {
+            return false;
+        }
+        for (String part : configured.split(",")) {
+            String candidate = part.trim();
+            if (!candidate.isEmpty() && candidate.equals(current)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

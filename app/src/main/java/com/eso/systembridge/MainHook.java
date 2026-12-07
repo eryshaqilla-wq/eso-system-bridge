@@ -11,8 +11,10 @@ import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.Process;
 import android.os.UserHandle;
+import android.os.UserManager;
 import android.util.Log;
 import android.view.MotionEvent;
 
@@ -314,7 +316,54 @@ public class MainHook extends XposedModule {
                                 ctx.registerReceiver(rx, new IntentFilter(ACTION_UNLOCK),
                                         "android.permission.WRITE_SECURE_SETTINGS", mainHandler,
                                         Context.RECEIVER_EXPORTED);
-                                Log.i(TAG, "Registered On-Demand Keyguard unlock receiver");
+
+                                BroadcastReceiver screenOnRx = new BroadcastReceiver() {
+                                    @Override
+                                    public void onReceive(Context c, Intent intent) {
+                                        try {
+                                            if (!BridgePrefs.isEnabled(c, BridgePrefs.KEY_WIFI_UNLOCK, false)) {
+                                                return;
+                                            }
+                                            UserManager um = c.getSystemService(UserManager.class);
+                                            if (um == null || !um.isUserUnlocked()) {
+                                                return;
+                                            }
+                                            if (!BridgePrefs.isTrustedWifiConnected(c)) {
+                                                return;
+                                            }
+                                            Object med = sMediatorRef.get();
+                                            if (med != null) {
+                                                mainHandler.post(() -> {
+                                                    try {
+                                                        tryKeyguardDone.invoke(med);
+                                                        Log.i(TAG, "Trusted Wi-Fi auto-unlock triggered");
+                                                    } catch (Throwable t) {
+                                                        Log.w(TAG, "Trusted Wi-Fi unlock failed", t);
+                                                    }
+                                                });
+                                            }
+                                        } catch (Throwable t) {
+                                            Log.w(TAG, "ScreenOn receiver error", t);
+                                        }
+                                    }
+                                };
+                                ctx.registerReceiver(screenOnRx, new IntentFilter(Intent.ACTION_SCREEN_ON),
+                                        null, mainHandler, Context.RECEIVER_EXPORTED);
+                                Log.i(TAG, "Registered On-Demand + Trusted Wi-Fi Keyguard unlock receivers");
+                            }
+                        }
+                        Context c = BridgePrefs.resolveAppContext();
+                        if (c != null && BridgePrefs.isEnabled(c, BridgePrefs.KEY_WIFI_UNLOCK, false)) {
+                            PowerManager pm = c.getSystemService(PowerManager.class);
+                            UserManager um = c.getSystemService(UserManager.class);
+                            if (pm != null && pm.isInteractive() && um != null && um.isUserUnlocked()
+                                    && BridgePrefs.isTrustedWifiConnected(c)) {
+                                new Handler(Looper.getMainLooper()).post(() -> {
+                                    try {
+                                        tryKeyguardDone.invoke(self);
+                                        Log.i(TAG, "Trusted Wi-Fi interactive auto-unlock triggered");
+                                    } catch (Throwable ignored) {}
+                                });
                             }
                         }
                     }
