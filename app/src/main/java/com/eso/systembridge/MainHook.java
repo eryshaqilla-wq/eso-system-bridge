@@ -280,6 +280,33 @@ public class MainHook extends XposedModule {
             Method doKeyguard = kvmCls.getDeclaredMethod("doKeyguardLocked", Bundle.class);
             Method tryKeyguardDone = kvmCls.getDeclaredMethod("tryKeyguardDone");
 
+            for (Method m : kvmCls.getDeclaredMethods()) {
+                String mn = m.getName();
+                if ("onStartedWakingUp".equals(mn) || mn.contains("StartedWakingUp") || "handleNotifyWakingUp".equals(mn)) {
+                    hook(m).intercept(chain -> {
+                        Object res = chain.proceed();
+                        try {
+                            Object self = chain.getThisObject();
+                            Context c = BridgePrefs.resolveAppContext();
+                            if (self != null && c != null
+                                    && BridgePrefs.isEnabled(c, BridgePrefs.KEY_WIFI_UNLOCK, false)) {
+                                UserManager um = c.getSystemService(UserManager.class);
+                                if (um != null && um.isUserUnlocked()
+                                        && BridgePrefs.isTrustedWifiConnected(c)) {
+                                    new Handler(Looper.getMainLooper()).post(() -> {
+                                        try {
+                                            tryKeyguardDone.invoke(self);
+                                            Log.i(TAG, "WakingUp Trusted Wi-Fi unlock triggered");
+                                        } catch (Throwable ignored) {}
+                                    });
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                        return res;
+                    });
+                }
+            }
+
             hook(doKeyguard).intercept(chain -> {
                 try {
                     Object self = chain.getThisObject();
