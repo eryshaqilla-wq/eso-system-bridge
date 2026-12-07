@@ -51,7 +51,9 @@ public class MainHook extends XposedModule {
         String pkg = param.getPackageName();
         ClassLoader cl = param.getClassLoader();
         Log.i(TAG, "onPackageReady: " + pkg);
-        if ("com.transsion.XOSLauncher".equals(pkg)) {
+        if ("android".equals(pkg)) {
+            hookSystemServer(cl);
+        } else if ("com.transsion.XOSLauncher".equals(pkg)) {
             hookXosLauncher(cl);
             hookQuickSwitchOnly(cl);
             hookForceStopProtection(cl, pkg);
@@ -430,6 +432,57 @@ public class MainHook extends XposedModule {
             Log.i(TAG, "Hooked SystemUI KeyguardViewMediator");
         } catch (Throwable t) {
             Log.w(TAG, "Failed to hook KeyguardViewMediator", t);
+        }
+    }
+
+    private void hookSystemServer(ClassLoader cl) {
+        try {
+            Class<?> clipCls = Class.forName(
+                    "com.android.server.clipboard.ClipboardService", false, cl);
+            Method clipAllowed = clipCls.getDeclaredMethod(
+                    "clipboardAccessAllowed",
+                    int.class, String.class, int.class, int.class, boolean.class);
+            hook(clipAllowed).intercept(chain -> {
+                try {
+                    List<Object> args = chain.getArgs();
+                    if (args != null && args.size() > 1 && isProtectedPackage(args.get(1))) {
+                        if (BridgePrefs.isEnabled(null, BridgePrefs.KEY_BG_CLIPBOARD, false)) {
+                            return Boolean.TRUE;
+                        }
+                    }
+                } catch (Throwable ignored) {}
+                return chain.proceed();
+            });
+            Log.i(TAG, "Hooked system_server ClipboardService");
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook ClipboardService", t);
+        }
+
+        try {
+            Class<?> starterCls = Class.forName(
+                    "com.android.server.wm.ActivityStarter", false, cl);
+            for (Method m : starterCls.getDeclaredMethods()) {
+                if ("shouldAbortBackgroundActivityStart".equals(m.getName())
+                        && m.getParameterCount() >= 3
+                        && String.class.equals(m.getParameterTypes()[2])
+                        && boolean.class.equals(m.getReturnType())) {
+                    hook(m).intercept(chain -> {
+                        try {
+                            List<Object> args = chain.getArgs();
+                            if (args != null && args.size() > 2 && isProtectedPackage(args.get(2))) {
+                                if (BridgePrefs.isEnabled(null, BridgePrefs.KEY_BG_ACTIVITY_START, false)) {
+                                    return Boolean.FALSE;
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                        return chain.proceed();
+                    });
+                    Log.i(TAG, "Hooked system_server ActivityStarter BAL");
+                    break;
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook ActivityStarter", t);
         }
     }
 

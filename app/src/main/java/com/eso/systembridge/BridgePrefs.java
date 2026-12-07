@@ -21,6 +21,8 @@ public final class BridgePrefs {
     public static final String KEY_WIFI_UNLOCK = "eso_wifi_unlock";
     public static final String KEY_TRUSTED_WIFI_SSIDS = "eso_trusted_wifi_ssids";
     public static final String KEY_AUTO_HOME_BOOT = "eso_auto_home_boot";
+    public static final String KEY_BG_CLIPBOARD = "eso_bg_clipboard";
+    public static final String KEY_BG_ACTIVITY_START = "eso_bg_activity_start";
 
     private BridgePrefs() {}
 

@@ -71,6 +71,55 @@ public class MainActivity extends Activity {
                     true)
     };
 
+    private static final ToggleItem[] SYSTEM_ITEMS = new ToggleItem[]{
+            new ToggleItem(
+                    BridgePrefs.KEY_BG_CLIPBOARD,
+                    "Background Clipboard (com.termux)",
+                    "Izinkan baca/tulis clipboard dari background & Virtual Display",
+                    false),
+            new ToggleItem(
+                    BridgePrefs.KEY_BG_ACTIVITY_START,
+                    "Bypass Background Activity Launch",
+                    "Izinkan Termux/com.eso.* buka Activity dari background tanpa blokir BAL",
+                    false)
+    };
+
+    private void addToggleRow(LinearLayout root, ToggleItem item, int pad) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, pad / 2, 0, pad / 2);
+
+        LinearLayout textCol = new LinearLayout(this);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams colParams = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        textCol.setLayoutParams(colParams);
+
+        TextView title = new TextView(this);
+        title.setText(item.title);
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(16f);
+        textCol.addView(title);
+
+        TextView desc = new TextView(this);
+        desc.setText(item.subtitle);
+        desc.setTextColor(Color.parseColor("#8B949E"));
+        desc.setTextSize(12f);
+        textCol.addView(desc);
+
+        Switch sw = new Switch(this);
+        sw.setChecked(BridgePrefs.isEnabled(this, item.key, item.defVal));
+        sw.setOnCheckedChangeListener((btn, isChecked) -> {
+            if (!BridgePrefs.setEnabled(this, item.key, isChecked)) {
+                Toast.makeText(this, "Gagal menyimpan " + item.key, Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        row.addView(textCol);
+        row.addView(sw);
+        root.addView(row);
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -98,39 +147,7 @@ public class MainActivity extends Activity {
         root.addView(sub);
 
         for (ToggleItem item : ITEMS) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setPadding(0, pad / 2, 0, pad / 2);
-
-            LinearLayout textCol = new LinearLayout(this);
-            textCol.setOrientation(LinearLayout.VERTICAL);
-            LinearLayout.LayoutParams colParams = new LinearLayout.LayoutParams(
-                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            textCol.setLayoutParams(colParams);
-
-            TextView title = new TextView(this);
-            title.setText(item.title);
-            title.setTextColor(Color.WHITE);
-            title.setTextSize(16f);
-            textCol.addView(title);
-
-            TextView desc = new TextView(this);
-            desc.setText(item.subtitle);
-            desc.setTextColor(Color.parseColor("#8B949E"));
-            desc.setTextSize(12f);
-            textCol.addView(desc);
-
-            Switch sw = new Switch(this);
-            sw.setChecked(BridgePrefs.isEnabled(this, item.key, item.defVal));
-            sw.setOnCheckedChangeListener((btn, isChecked) -> {
-                if (!BridgePrefs.setEnabled(this, item.key, isChecked)) {
-                    Toast.makeText(this, "Gagal menyimpan " + item.key, Toast.LENGTH_SHORT).show();
-                }
-            });
-
-            row.addView(textCol);
-            row.addView(sw);
-            root.addView(row);
+            addToggleRow(root, item, pad);
         }
 
         LinearLayout wifiBox = new LinearLayout(this);
@@ -190,6 +207,24 @@ public class MainActivity extends Activity {
         btnRow.addView(btnSaveSsid);
         wifiBox.addView(btnRow);
         root.addView(wifiBox);
+
+        TextView warnHeader = new TextView(this);
+        warnHeader.setText("PERINGATAN (system_server / android)");
+        warnHeader.setTextColor(Color.parseColor("#F0883E"));
+        warnHeader.setTextSize(14f);
+        warnHeader.setPadding(0, pad / 2, 0, Math.round(4 * density));
+        root.addView(warnHeader);
+
+        TextView warnDesc = new TextView(this);
+        warnDesc.setText("Hati-hati: 2 saklar di bawah berjalan di level Sistem Android (android). Pastikan scope 'Sistem Android' aktif di Vector dan uji setelah perubahan.");
+        warnDesc.setTextColor(Color.parseColor("#D29922"));
+        warnDesc.setTextSize(12f);
+        warnDesc.setPadding(0, 0, 0, pad / 3);
+        root.addView(warnDesc);
+
+        for (ToggleItem item : SYSTEM_ITEMS) {
+            addToggleRow(root, item, pad);
+        }
 
         scroll.addView(root);
         setContentView(scroll);
