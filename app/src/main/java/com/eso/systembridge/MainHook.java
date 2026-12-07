@@ -376,7 +376,35 @@ public class MainHook extends XposedModule {
                                 };
                                 ctx.registerReceiver(screenOnRx, new IntentFilter(Intent.ACTION_SCREEN_ON),
                                         null, mainHandler, Context.RECEIVER_EXPORTED);
-                                Log.i(TAG, "Registered On-Demand + Trusted Wi-Fi Keyguard unlock receivers");
+
+                                BroadcastReceiver userUnlockedRx = new BroadcastReceiver() {
+                                    @Override
+                                    public void onReceive(Context c, Intent intent) {
+                                        try {
+                                            if (!BridgePrefs.isEnabled(c, BridgePrefs.KEY_AUTO_HOME_BOOT, true)) {
+                                                return;
+                                            }
+                                            mainHandler.postDelayed(() -> {
+                                                try {
+                                                    Intent home = new Intent(Intent.ACTION_MAIN);
+                                                    home.addCategory(Intent.CATEGORY_HOME);
+                                                    home.setPackage(TARGET_TERMUX);
+                                                    home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                                                            | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                                                    c.startActivity(home);
+                                                    Log.i(TAG, "Auto-Home to Eso:Launcher triggered after user unlock");
+                                                } catch (Throwable t) {
+                                                    Log.w(TAG, "Auto-Home startActivity failed", t);
+                                                }
+                                            }, 400L);
+                                        } catch (Throwable t) {
+                                            Log.w(TAG, "UserUnlocked receiver error", t);
+                                        }
+                                    }
+                                };
+                                ctx.registerReceiver(userUnlockedRx, new IntentFilter(Intent.ACTION_USER_UNLOCKED),
+                                        null, mainHandler, Context.RECEIVER_EXPORTED);
+                                Log.i(TAG, "Registered On-Demand + Trusted Wi-Fi + Auto-Home receivers");
                             }
                         }
                         Context c = BridgePrefs.resolveAppContext();

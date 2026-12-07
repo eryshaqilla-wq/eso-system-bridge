@@ -20,6 +20,7 @@ public final class BridgePrefs {
     public static final String KEY_ONDEMAND_UNLOCK = "eso_ondemand_unlock";
     public static final String KEY_WIFI_UNLOCK = "eso_wifi_unlock";
     public static final String KEY_TRUSTED_WIFI_SSIDS = "eso_trusted_wifi_ssids";
+    public static final String KEY_AUTO_HOME_BOOT = "eso_auto_home_boot";
 
     private BridgePrefs() {}
 

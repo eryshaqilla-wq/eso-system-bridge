@@ -63,7 +63,12 @@ public class MainActivity extends Activity {
                     BridgePrefs.KEY_WIFI_UNLOCK,
                     "Auto-Unlock di Wi-Fi Terpercaya",
                     "Lewati pola/sidik jari selama tersambung ke SSID di bawah (setelah 1x unlock awal)",
-                    false)
+                    false),
+            new ToggleItem(
+                    BridgePrefs.KEY_AUTO_HOME_BOOT,
+                    "Auto-Home Eso:Launcher Pasca-Reboot",
+                    "Langsung pindah ke Termux setelah 1x unlock pertama pasca-reboot",
+                    true)
     };
 
     @Override
