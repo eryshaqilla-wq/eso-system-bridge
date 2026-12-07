@@ -79,8 +79,8 @@ public class MainActivity extends Activity {
                     false),
             new ToggleItem(
                     BridgePrefs.KEY_BG_ACTIVITY_START,
-                    "Bypass Background Activity Launch",
-                    "Izinkan Termux/com.eso.* buka Activity dari background tanpa blokir BAL",
+                    "Bypass Background Activity & FGS",
+                    "Izinkan Termux/com.eso.* buka Activity & ForegroundService dari background tanpa blokir",
                     false)
     };
 

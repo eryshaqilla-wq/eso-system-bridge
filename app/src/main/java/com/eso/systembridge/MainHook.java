@@ -484,6 +484,47 @@ public class MainHook extends XposedModule {
         } catch (Throwable t) {
             Log.w(TAG, "Failed to hook ActivityStarter", t);
         }
+
+        try {
+            Class<?> activeSvcCls = Class.forName(
+                    "com.android.server.am.ActiveServices", false, cl);
+            Method canStartFgs = activeSvcCls.getDeclaredMethod(
+                    "canStartForegroundServiceLocked",
+                    int.class, int.class, String.class);
+            hook(canStartFgs).intercept(chain -> {
+                try {
+                    List<Object> args = chain.getArgs();
+                    if (args != null && args.size() > 2 && isProtectedPackage(args.get(2))) {
+                        if (BridgePrefs.isEnabled(null, BridgePrefs.KEY_BG_ACTIVITY_START, false)) {
+                            return Boolean.TRUE;
+                        }
+                    }
+                } catch (Throwable ignored) {}
+                return chain.proceed();
+            });
+            for (Method m : activeSvcCls.getDeclaredMethods()) {
+                if ("shouldAllowFgsStartForegroundNoBindingCheckLocked".equals(m.getName())
+                        && m.getParameterCount() >= 4
+                        && String.class.equals(m.getParameterTypes()[3])
+                        && int.class.equals(m.getReturnType())) {
+                    hook(m).intercept(chain -> {
+                        try {
+                            List<Object> args = chain.getArgs();
+                            if (args != null && args.size() > 3 && isProtectedPackage(args.get(3))) {
+                                if (BridgePrefs.isEnabled(null, BridgePrefs.KEY_BG_ACTIVITY_START, false)) {
+                                    return 0;
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                        return chain.proceed();
+                    });
+                    break;
+                }
+            }
+            Log.i(TAG, "Hooked system_server ActiveServices FGS");
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook ActiveServices", t);
+        }
     }
 
     private void hookPermissionController(ClassLoader cl) {
