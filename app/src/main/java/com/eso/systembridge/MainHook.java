@@ -23,6 +23,7 @@ public class MainHook extends XposedModule {
 
     private static final String TAG = "EsoSystemBridge";
     private static final String TARGET_TERMUX = "com.termux";
+    private static volatile long sLastTraceMs = 0L;
 
     public MainHook() {
     }
@@ -110,7 +111,11 @@ public class MainHook extends XposedModule {
                         return result;
                     }
                     Object self = chain.getThisObject();
-                    if (self == null || ((Float) getProgress.invoke(self)) <= 0.0f) {
+                    if (self == null) {
+                        return result;
+                    }
+                    float prog = (Float) getProgress.invoke(self);
+                    if (prog <= 0.0f) {
                         return result;
                     }
                     Object a6Obj = fTargetSet.get(self);
@@ -124,6 +129,11 @@ public class MainHook extends XposedModule {
                     int count = Math.min(Array.getLength(appsArr), Array.getLength(result));
                     int termuxTaskId = -1;
                     boolean termuxOnTop = false;
+                    long now = System.currentTimeMillis();
+                    boolean shouldLog = (now - sLastTraceMs) > 500L;
+                    if (shouldLog) {
+                        sLastTraceMs = now;
+                    }
                     for (int i = 0; i < count; i++) {
                         Object target = Array.get(appsArr, i);
                         if (target == null) {
@@ -135,6 +145,8 @@ public class MainHook extends XposedModule {
                         }
                         boolean isTermux = false;
                         Object taskObj = fTaskInfo.get(target);
+                        int tid = fTaskId.getInt(target);
+                        boolean notInRecents = fIsNotInRecents.getBoolean(target);
                         if (taskObj instanceof ActivityManager.RunningTaskInfo) {
                             ActivityManager.RunningTaskInfo info =
                                     (ActivityManager.RunningTaskInfo) taskObj;
@@ -147,10 +159,15 @@ public class MainHook extends XposedModule {
                                 termuxTaskId = findTermuxTaskId();
                                 termuxOnTop = termuxTaskId >= 0;
                             }
-                            int tid = fTaskId.getInt(target);
-                            if (termuxOnTop && (tid == termuxTaskId || fIsNotInRecents.getBoolean(target))) {
+                            if (termuxOnTop && (tid == termuxTaskId || notInRecents)) {
                                 isTermux = true;
                             }
+                        }
+                        if (shouldLog) {
+                            Log.i(TAG, "m1.b prog=" + prog + " i=" + i + " actType=" + actType
+                                    + " tid=" + tid + " termuxTid=" + termuxTaskId
+                                    + " notRec=" + notInRecents + " isTermux=" + isTermux
+                                    + " hasTaskInfo=" + (taskObj != null));
                         }
                         if (isTermux) {
                             Object sp = Array.get(result, i);
