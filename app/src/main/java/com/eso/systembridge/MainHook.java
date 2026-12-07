@@ -1,13 +1,16 @@
 package com.eso.systembridge;
 
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.os.Binder;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -22,6 +25,7 @@ import java.lang.ref.WeakReference;
 import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -65,6 +69,8 @@ public class MainHook extends XposedModule {
         } else if ("com.google.android.permissioncontroller".equals(pkg)
                 || "com.android.permissioncontroller".equals(pkg)) {
             hookPermissionController(cl);
+        } else if ("com.android.vpndialogs".equals(pkg)) {
+            hookVpnDialogs(cl);
         }
     }
 
@@ -524,6 +530,127 @@ public class MainHook extends XposedModule {
             Log.i(TAG, "Hooked system_server ActiveServices FGS");
         } catch (Throwable t) {
             Log.w(TAG, "Failed to hook ActiveServices", t);
+        }
+
+        try {
+            Class<?> standbyCls = Class.forName(
+                    "com.android.server.usage.AppStandbyController", false, cl);
+            Method getBucket = standbyCls.getDeclaredMethod(
+                    "getAppStandbyBucket",
+                    String.class, int.class, long.class, boolean.class);
+            hook(getBucket).intercept(chain -> {
+                try {
+                    List<Object> args = chain.getArgs();
+                    if (args != null && !args.isEmpty() && isProtectedPackage(args.get(0))) {
+                        if (BridgePrefs.isEnabled(null, BridgePrefs.KEY_STANDBY_ACTIVE, true)) {
+                            return 10;
+                        }
+                    }
+                } catch (Throwable ignored) {}
+                return chain.proceed();
+            });
+            Method isIdle = standbyCls.getDeclaredMethod(
+                    "isAppIdleFiltered",
+                    String.class, int.class, long.class, boolean.class);
+            hook(isIdle).intercept(chain -> {
+                try {
+                    List<Object> args = chain.getArgs();
+                    if (args != null && !args.isEmpty() && isProtectedPackage(args.get(0))) {
+                        if (BridgePrefs.isEnabled(null, BridgePrefs.KEY_STANDBY_ACTIVE, true)) {
+                            return Boolean.FALSE;
+                        }
+                    }
+                } catch (Throwable ignored) {}
+                return chain.proceed();
+            });
+            Log.i(TAG, "Hooked system_server AppStandbyController");
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook AppStandbyController", t);
+        }
+
+        try {
+            Class<?> a11yCls = Class.forName(
+                    "com.android.server.accessibility.AccessibilityManagerService", false, cl);
+            Method getEnabled = a11yCls.getDeclaredMethod(
+                    "getEnabledAccessibilityServiceList", int.class, int.class);
+            hook(getEnabled).intercept(chain -> {
+                Object result = chain.proceed();
+                try {
+                    int callingUid = Binder.getCallingUid();
+                    if (callingUid < Process.FIRST_APPLICATION_UID) {
+                        return result;
+                    }
+                    Context ctx = BridgePrefs.resolveAppContext();
+                    if (ctx == null || !BridgePrefs.isEnabled(ctx, BridgePrefs.KEY_HIDE_ACCESSIBILITY, false)) {
+                        return result;
+                    }
+                    PackageManager pm = ctx.getPackageManager();
+                    if (pm != null) {
+                        String[] pkgs = pm.getPackagesForUid(callingUid);
+                        if (pkgs != null) {
+                            for (String p : pkgs) {
+                                if (p != null && (TARGET_TERMUX.equals(p)
+                                        || p.startsWith("com.eso.")
+                                        || p.startsWith("com.android.")
+                                        || p.startsWith("com.transsion."))) {
+                                    return result;
+                                }
+                            }
+                        }
+                    }
+                    if (result instanceof List<?>) {
+                        List<?> orig = (List<?>) result;
+                        List<Object> filtered = new ArrayList<>(orig.size());
+                        for (Object item : orig) {
+                            if (item instanceof AccessibilityServiceInfo) {
+                                String id = ((AccessibilityServiceInfo) item).getId();
+                                if (id != null && id.startsWith(TARGET_TERMUX + "/")) {
+                                    continue;
+                                }
+                            }
+                            filtered.add(item);
+                        }
+                        return filtered;
+                    }
+                } catch (Throwable ignored) {}
+                return result;
+            });
+            Log.i(TAG, "Hooked system_server AccessibilityManagerService");
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook AccessibilityManagerService", t);
+        }
+    }
+
+    private void hookVpnDialogs(ClassLoader cl) {
+        try {
+            Class<?> actCls = Class.forName("com.android.vpndialogs.ConfirmDialog", false, cl);
+            Method onCreate = actCls.getDeclaredMethod("onCreate", Bundle.class);
+            hook(onCreate).intercept(chain -> {
+                Object result = chain.proceed();
+                try {
+                    Activity act = (Activity) chain.getThisObject();
+                    if (act == null || act.isFinishing()) {
+                        return result;
+                    }
+                    if (!BridgePrefs.isEnabled(act, BridgePrefs.KEY_AUTO_VPN_DIALOG, false)) {
+                        return result;
+                    }
+                    if (act instanceof DialogInterface.OnClickListener) {
+                        ((DialogInterface.OnClickListener) act).onClick(
+                                null, DialogInterface.BUTTON_POSITIVE);
+                        if (!act.isFinishing()) {
+                            act.finish();
+                        }
+                        Log.i(TAG, "Auto-allowed VpnDialogs ConfirmDialog");
+                    }
+                } catch (Throwable t) {
+                    Log.w(TAG, "VpnDialogs auto-allow fallback", t);
+                }
+                return result;
+            });
+            Log.i(TAG, "Hooked VpnDialogs ConfirmDialog");
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to hook VpnDialogs", t);
         }
     }
 

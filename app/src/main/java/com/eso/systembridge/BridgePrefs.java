@@ -23,6 +23,9 @@ public final class BridgePrefs {
     public static final String KEY_AUTO_HOME_BOOT = "eso_auto_home_boot";
     public static final String KEY_BG_CLIPBOARD = "eso_bg_clipboard";
     public static final String KEY_BG_ACTIVITY_START = "eso_bg_activity_start";
+    public static final String KEY_AUTO_VPN_DIALOG = "eso_auto_vpn_dialog";
+    public static final String KEY_STANDBY_ACTIVE = "eso_standby_active";
+    public static final String KEY_HIDE_ACCESSIBILITY = "eso_hide_accessibility";
 
     private BridgePrefs() {}
 
