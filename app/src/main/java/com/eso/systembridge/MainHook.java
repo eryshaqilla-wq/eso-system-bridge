@@ -44,6 +44,9 @@ public class MainHook extends XposedModule {
 
     @Override
     public void onPackageReady(PackageReadyParam param) {
+        if (!param.isFirstPackage()) {
+            return;
+        }
         String pkg = param.getPackageName();
         ClassLoader cl = param.getClassLoader();
         Log.i(TAG, "onPackageReady: " + pkg);
@@ -278,8 +281,6 @@ public class MainHook extends XposedModule {
             Method isSecure = kvmCls.getDeclaredMethod("isSecure");
             Method doKeyguard = kvmCls.getDeclaredMethod("doKeyguardLocked", Bundle.class);
             Method dismiss = kvmCls.getDeclaredMethod("dismiss", cbCls, CharSequence.class);
-            Field fContext = kvmCls.getDeclaredField("mContext");
-            fContext.setAccessible(true);
 
             hook(isSecure).intercept(chain -> {
                 try {
@@ -296,7 +297,7 @@ public class MainHook extends XposedModule {
                     if (self != null) {
                         sMediatorRef = new WeakReference<>(self);
                         if (sUnlockReceiverRegistered.compareAndSet(false, true)) {
-                            Context ctx = (Context) fContext.get(self);
+                            Context ctx = BridgePrefs.resolveAppContext();
                             if (ctx != null) {
                                 Handler mainHandler = new Handler(Looper.getMainLooper());
                                 BroadcastReceiver rx = new BroadcastReceiver() {
