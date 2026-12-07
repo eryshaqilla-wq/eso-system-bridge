@@ -68,12 +68,7 @@ public class MainActivity extends Activity {
                     BridgePrefs.KEY_AUTO_HOME_BOOT,
                     "Auto-Home Eso:Launcher Pasca-Reboot",
                     "Langsung pindah ke Termux setelah 1x unlock pertama pasca-reboot",
-                    true),
-            new ToggleItem(
-                    BridgePrefs.KEY_AUTO_VPN_DIALOG,
-                    "Auto-Allow Dialog VPN",
-                    "Otomatis setujui popup permintaan koneksi VPN di VpnDialogs",
-                    false)
+                    true)
     };
 
     private static final ToggleItem[] SYSTEM_ITEMS = new ToggleItem[]{
@@ -86,16 +81,6 @@ public class MainActivity extends Activity {
                     BridgePrefs.KEY_BG_ACTIVITY_START,
                     "Bypass Background Activity & FGS",
                     "Izinkan Termux/com.eso.* buka Activity & ForegroundService dari background tanpa blokir",
-                    false),
-            new ToggleItem(
-                    BridgePrefs.KEY_STANDBY_ACTIVE,
-                    "AppStandby Always Active",
-                    "Kunci Termux & com.eso.* di bucket ACTIVE (kebal AppStandby/Doze)",
-                    true),
-            new ToggleItem(
-                    BridgePrefs.KEY_HIDE_ACCESSIBILITY,
-                    "Sembunyikan Accessibility ke App Lain",
-                    "App pihak ketiga tidak mendeteksi Accessibility Termux (sistem/Termux normal)",
                     false)
     };
 
