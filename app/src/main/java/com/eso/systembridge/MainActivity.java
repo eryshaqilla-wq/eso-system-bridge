@@ -93,11 +93,6 @@ public class MainActivity extends Activity {
                     "Cegah sistem/XOS menonaktifkan Accessibility service milik Termux/Eso secara diam-diam",
                     true),
             new ToggleItem(
-                    BridgePrefs.KEY_NOTIF_STREAM,
-                    "Instant Notification Stream",
-                    "Kirim notifikasi masuk (OTP/alert) ke socket \\0eso_notif_stream secara async <1ms",
-                    true),
-            new ToggleItem(
                     BridgePrefs.KEY_VD_TRUSTED_AUDIO,
                     "Virtual Display Trusted & Audio Mute",
                     "Izinkan input penuh untuk FusionVD_* dan mute audio dari app yang berjalan di VD headless",

@@ -25,7 +25,6 @@ public final class BridgePrefs {
     public static final String KEY_BG_ACTIVITY_START = "eso_bg_activity_start";
     public static final String KEY_PHANTOM_IMMUNITY = "eso_phantom_immunity";
     public static final String KEY_A11Y_SELF_HEAL = "eso_a11y_self_heal";
-    public static final String KEY_NOTIF_STREAM = "eso_notif_stream";
     public static final String KEY_VD_TRUSTED_AUDIO = "eso_vd_trusted_audio";
 
     private BridgePrefs() {}
