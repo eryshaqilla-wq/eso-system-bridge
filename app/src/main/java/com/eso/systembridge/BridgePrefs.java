@@ -9,6 +9,7 @@ import android.net.wifi.WifiManager;
 import android.provider.Settings;
 
 import java.lang.reflect.Method;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class BridgePrefs {
 
@@ -27,28 +28,48 @@ public final class BridgePrefs {
     public static final String KEY_A11Y_SELF_HEAL = "eso_a11y_self_heal";
     public static final String KEY_VD_TRUSTED_AUDIO = "eso_vd_trusted_audio";
 
+    private static final long CACHE_TTL_MS = 2000L;
+    private static final ConcurrentHashMap<String, long[]> BOOL_CACHE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, String> STR_CACHE = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Long> STR_CACHE_TS = new ConcurrentHashMap<>();
+    private static volatile Context sCachedAppContext = null;
+
     private BridgePrefs() {}
 
     public static Context resolveAppContext() {
+        Context cached = sCachedAppContext;
+        if (cached != null) {
+            return cached;
+        }
         try {
             Class<?> atCls = Class.forName("android.app.ActivityThread");
             Method currentApp = atCls.getDeclaredMethod("currentApplication");
             Object app = currentApp.invoke(null);
             if (app instanceof Context) {
-                return (Context) app;
+                sCachedAppContext = (Context) app;
+                return sCachedAppContext;
             }
         } catch (Throwable ignored) {}
         return null;
     }
 
     public static boolean isEnabled(Context ctx, String key, boolean defaultValue) {
+        long now = System.currentTimeMillis();
+        if (ctx == null) {
+            long[] entry = BOOL_CACHE.get(key);
+            if (entry != null && (now - entry[1]) < CACHE_TTL_MS) {
+                return entry[0] == 1L;
+            }
+        }
         Context target = ctx != null ? ctx : resolveAppContext();
         if (target == null) {
             return defaultValue;
         }
         try {
             int def = defaultValue ? 1 : 0;
-            return Settings.Global.getInt(target.getContentResolver(), key, def) == 1;
+            boolean val = Settings.Global.getInt(target.getContentResolver(), key, def) == 1;
+            BOOL_CACHE.put(key, new long[]{val ? 1L : 0L, now});
+            return val;
         } catch (Throwable ignored) {
             return defaultValue;
         }
@@ -56,6 +77,7 @@ public final class BridgePrefs {
 
     public static boolean setEnabled(Context ctx, String key, boolean enabled) {
         int val = enabled ? 1 : 0;
+        BOOL_CACHE.put(key, new long[]{enabled ? 1L : 0L, System.currentTimeMillis()});
         if (ctx != null) {
             try {
                 if (Settings.Global.putInt(ctx.getContentResolver(), key, val)) {
@@ -73,13 +95,28 @@ public final class BridgePrefs {
     }
 
     public static String getString(Context ctx, String key, String defaultValue) {
+        long now = System.currentTimeMillis();
+        if (ctx == null) {
+            Long ts = STR_CACHE_TS.get(key);
+            if (ts != null && (now - ts) < CACHE_TTL_MS) {
+                String cached = STR_CACHE.get(key);
+                if (cached != null) {
+                    return cached;
+                }
+            }
+        }
         Context target = ctx != null ? ctx : resolveAppContext();
         if (target == null) {
             return defaultValue;
         }
         try {
             String val = Settings.Global.getString(target.getContentResolver(), key);
-            return val != null ? val : defaultValue;
+            String resolved = val != null ? val : defaultValue;
+            if (resolved != null) {
+                STR_CACHE.put(key, resolved);
+                STR_CACHE_TS.put(key, now);
+            }
+            return resolved;
         } catch (Throwable ignored) {
             return defaultValue;
         }
@@ -87,6 +124,8 @@ public final class BridgePrefs {
 
     public static boolean setString(Context ctx, String key, String value) {
         String safe = value != null ? value.trim() : "";
+        STR_CACHE.put(key, safe);
+        STR_CACHE_TS.put(key, System.currentTimeMillis());
         if (ctx != null) {
             try {
                 if (Settings.Global.putString(ctx.getContentResolver(), key, safe)) {
