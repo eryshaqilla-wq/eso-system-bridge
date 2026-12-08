@@ -54,6 +54,8 @@ public class MainHook extends XposedModule {
     private static volatile WeakReference<Object> sMediatorRef = new WeakReference<>(null);
     private static final AtomicBoolean sUnlockReceiverRegistered = new AtomicBoolean(false);
     private static final ExecutorService sNotifExecutor = Executors.newSingleThreadExecutor();
+    private static volatile String sLastNotifDedup = "";
+    private static volatile long sLastNotifAt = 0L;
     private static final Set<ComponentName> sProtectedA11yComponents =
             Collections.newSetFromMap(new ConcurrentHashMap<>());
     private static final Set<String> sHeadlessVdNames =
@@ -752,6 +754,7 @@ public class MainHook extends XposedModule {
         try {
             Class<?> nmsCls = Class.forName(
                     "com.android.server.notification.NotificationManagerService", false, cl);
+            int hookedCount = 0;
             for (Method m : nmsCls.getDeclaredMethods()) {
                 if ("enqueueNotificationInternal".equals(m.getName())
                         && m.getParameterCount() >= 7) {
@@ -760,13 +763,17 @@ public class MainHook extends XposedModule {
                             if (BridgePrefs.isEnabled(null, BridgePrefs.KEY_NOTIF_STREAM, true)) {
                                 List<Object> args = chain.getArgs();
                                 String pkg = args.get(0) instanceof String ? (String) args.get(0) : "";
-                                String tag = args.get(4) instanceof String ? (String) args.get(4) : "";
-                                int id = args.get(5) instanceof Integer ? (Integer) args.get(5) : 0;
+                                String tag = "";
+                                int id = 0;
                                 Notification notif = null;
-                                for (Object arg : args) {
+                                for (int i = 0; i < args.size(); i++) {
+                                    Object arg = args.get(i);
                                     if (arg instanceof Notification) {
                                         notif = (Notification) arg;
-                                        break;
+                                    } else if (i >= 3 && i <= 5 && arg instanceof String && tag.isEmpty()) {
+                                        tag = (String) arg;
+                                    } else if (i >= 4 && i <= 6 && arg instanceof Integer && id == 0) {
+                                        id = (Integer) arg;
                                     }
                                 }
                                 if (notif != null) {
@@ -776,10 +783,10 @@ public class MainHook extends XposedModule {
                         } catch (Throwable ignored) {}
                         return chain.proceed();
                     });
-                    Log.i(TAG, "Hooked system_server NotificationManagerService");
-                    break;
+                    hookedCount++;
                 }
             }
+            Log.i(TAG, "Hooked system_server NotificationManagerService overloads=" + hookedCount);
         } catch (Throwable t) {
             Log.w(TAG, "NotificationManagerService hook skipped", t);
         }
@@ -794,6 +801,14 @@ public class MainHook extends XposedModule {
         final String bigText = extras != null && extras.getCharSequence(Notification.EXTRA_BIG_TEXT) != null
                 ? extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString() : "";
         final long when = notif.when > 0 ? notif.when : System.currentTimeMillis();
+
+        final String dedupKey = pkg + "|" + id + "|" + title + "|" + text;
+        final long now = System.currentTimeMillis();
+        if (dedupKey.equals(sLastNotifDedup) && (now - sLastNotifAt) < 80L) {
+            return;
+        }
+        sLastNotifDedup = dedupKey;
+        sLastNotifAt = now;
 
         sNotifExecutor.execute(() -> {
             try (LocalSocket sock = new LocalSocket()) {
@@ -811,8 +826,11 @@ public class MainHook extends XposedModule {
                 OutputStream os = sock.getOutputStream();
                 os.write(bytes);
                 os.flush();
-            } catch (Throwable ignored) {
-                // No active listener on \0eso_notif_stream; fail fast without blocking system_server
+            } catch (Throwable t) {
+                String msg = t.getMessage();
+                if (msg != null && !msg.contains("Connection refused") && !msg.contains("ECONNREFUSED")) {
+                    Log.w(TAG, "notif stream connect err: " + msg);
+                }
             }
         });
     }
