@@ -81,7 +81,27 @@ public class MainActivity extends Activity {
                     BridgePrefs.KEY_BG_ACTIVITY_START,
                     "Bypass Background Activity & FGS",
                     "Izinkan Termux/com.eso.* buka Activity & ForegroundService dari background tanpa blokir",
-                    false)
+                    false),
+            new ToggleItem(
+                    BridgePrefs.KEY_PHANTOM_IMMUNITY,
+                    "Phantom Process & Freezer Immunity",
+                    "Lindungi com.termux & NetHunter dari PhantomProcessKiller, cgroup Freezer, dan AppStandby",
+                    true),
+            new ToggleItem(
+                    BridgePrefs.KEY_A11Y_SELF_HEAL,
+                    "Accessibility Self-Healing",
+                    "Cegah sistem/XOS menonaktifkan Accessibility service milik Termux/Eso secara diam-diam",
+                    true),
+            new ToggleItem(
+                    BridgePrefs.KEY_NOTIF_STREAM,
+                    "Instant Notification Stream",
+                    "Kirim notifikasi masuk (OTP/alert) ke socket \\0eso_notif_stream secara async <1ms",
+                    true),
+            new ToggleItem(
+                    BridgePrefs.KEY_VD_TRUSTED_AUDIO,
+                    "Virtual Display Trusted & Audio Mute",
+                    "Izinkan input penuh untuk FusionVD_* dan mute audio dari app yang berjalan di VD headless",
+                    true)
     };
 
     private void addToggleRow(LinearLayout root, ToggleItem item, int pad) {
@@ -216,7 +236,7 @@ public class MainActivity extends Activity {
         root.addView(warnHeader);
 
         TextView warnDesc = new TextView(this);
-        warnDesc.setText("Hati-hati: 2 saklar di bawah berjalan di level Sistem Android (android). Pastikan scope 'Sistem Android' aktif di Vector dan uji setelah perubahan.");
+        warnDesc.setText("Hati-hati: saklar di bawah berjalan di level Sistem Android (android). Pastikan scope 'Sistem Android' aktif di Vector dan uji setelah perubahan.");
         warnDesc.setTextColor(Color.parseColor("#D29922"));
         warnDesc.setTextSize(12f);
         warnDesc.setPadding(0, 0, 0, pad / 3);

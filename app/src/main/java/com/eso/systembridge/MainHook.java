@@ -3,11 +3,17 @@ package com.eso.systembridge;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
+import android.app.Notification;
+import android.app.usage.UsageStatsManager;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.net.LocalSocket;
+import android.net.LocalSocketAddress;
+import android.os.Binder;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -15,14 +21,25 @@ import android.os.PowerManager;
 import android.os.Process;
 import android.os.UserHandle;
 import android.os.UserManager;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.MotionEvent;
 
+import org.json.JSONObject;
+
+import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.github.libxposed.api.XposedModule;
@@ -32,8 +49,17 @@ public class MainHook extends XposedModule {
     private static final String TAG = "EsoSystemBridge";
     private static final String TARGET_TERMUX = "com.termux";
     private static final String ACTION_UNLOCK = "com.eso.systembridge.ACTION_UNLOCK";
+    private static final String NOTIF_STREAM_SOCKET = "eso_notif_stream";
+    private static final int VIRTUAL_DISPLAY_FLAG_TRUSTED = 1 << 10;
     private static volatile WeakReference<Object> sMediatorRef = new WeakReference<>(null);
     private static final AtomicBoolean sUnlockReceiverRegistered = new AtomicBoolean(false);
+    private static final ExecutorService sNotifExecutor = Executors.newSingleThreadExecutor();
+    private static final Set<ComponentName> sProtectedA11yComponents =
+            Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private static final Set<String> sHeadlessVdNames =
+            Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private static final Set<Integer> sHeadlessVdUids =
+            Collections.newSetFromMap(new ConcurrentHashMap<>());
 
     public MainHook() {
     }
@@ -525,6 +551,389 @@ public class MainHook extends XposedModule {
         } catch (Throwable t) {
             Log.w(TAG, "Failed to hook ActiveServices", t);
         }
+
+        hookPhantomAndFreezerImmunity(cl);
+        hookAccessibilitySelfHealing(cl);
+        hookNotificationStream(cl);
+        hookVirtualDisplayAndAudio(cl);
+    }
+
+    private static String extractProcessOrPkgName(Object record) {
+        if (record == null) {
+            return null;
+        }
+        if (record instanceof String) {
+            return (String) record;
+        }
+        Class<?> cls = record.getClass();
+        for (String fieldName : new String[]{"processName", "mPackageName", "packageName"}) {
+            try {
+                Field f = cls.getDeclaredField(fieldName);
+                f.setAccessible(true);
+                Object v = f.get(record);
+                if (v instanceof String) {
+                    return (String) v;
+                }
+            } catch (Throwable ignored) {}
+        }
+        try {
+            Field fInfo = cls.getDeclaredField("info");
+            fInfo.setAccessible(true);
+            Object info = fInfo.get(record);
+            if (info != null) {
+                Field fPkg = info.getClass().getField("packageName");
+                Object v = fPkg.get(info);
+                if (v instanceof String) {
+                    return (String) v;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static boolean isProtectedProcessOrPkg(Object obj) {
+        String name = extractProcessOrPkgName(obj);
+        if (name == null) {
+            return false;
+        }
+        return name.equals(TARGET_TERMUX)
+                || name.startsWith(TARGET_TERMUX + ":")
+                || name.startsWith("com.eso.");
+    }
+
+    private void hookPhantomAndFreezerImmunity(ClassLoader cl) {
+        // 1. PhantomProcessList (Android 12+)
+        try {
+            Class<?> pplCls = Class.forName(
+                    "com.android.server.am.PhantomProcessList", false, cl);
+            for (Method m : pplCls.getDeclaredMethods()) {
+                String name = m.getName();
+                if ("killPhantomProcessGroupLocked".equals(name)
+                        && m.getParameterCount() >= 1) {
+                    hook(m).intercept(chain -> {
+                        try {
+                            List<Object> args = chain.getArgs();
+                            if (args != null && !args.isEmpty()
+                                    && BridgePrefs.isEnabled(null, BridgePrefs.KEY_PHANTOM_IMMUNITY, true)) {
+                                for (Object arg : args) {
+                                    if (isProtectedProcessOrPkg(arg)) {
+                                        Log.i(TAG, "Blocked PhantomProcess kill for protected process");
+                                        return null;
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                        return chain.proceed();
+                    });
+                }
+            }
+            Log.i(TAG, "Hooked system_server PhantomProcessList");
+        } catch (Throwable t) {
+            Log.w(TAG, "PhantomProcessList hook skipped", t);
+        }
+
+        // 2. CachedAppOptimizer (cgroup freezer)
+        try {
+            Class<?> optCls = Class.forName(
+                    "com.android.server.am.CachedAppOptimizer", false, cl);
+            for (Method m : optCls.getDeclaredMethods()) {
+                String name = m.getName();
+                if ((name.startsWith("freezeAppAsync") || "freezeAppLocked".equals(name))
+                        && m.getParameterCount() >= 1) {
+                    hook(m).intercept(chain -> {
+                        try {
+                            List<Object> args = chain.getArgs();
+                            if (args != null && !args.isEmpty()
+                                    && isProtectedProcessOrPkg(args.get(0))
+                                    && BridgePrefs.isEnabled(null, BridgePrefs.KEY_PHANTOM_IMMUNITY, true)) {
+                                return null;
+                            }
+                        } catch (Throwable ignored) {}
+                        return chain.proceed();
+                    });
+                }
+            }
+            Log.i(TAG, "Hooked system_server CachedAppOptimizer");
+        } catch (Throwable t) {
+            Log.w(TAG, "CachedAppOptimizer hook skipped", t);
+        }
+
+        // 3. AppStandbyController
+        try {
+            Class<?> standbyCls = Class.forName(
+                    "com.android.server.usage.AppStandbyController", false, cl);
+            for (Method m : standbyCls.getDeclaredMethods()) {
+                if ("getAppStandbyBucket".equals(m.getName())
+                        && m.getParameterCount() >= 1
+                        && String.class.equals(m.getParameterTypes()[0])
+                        && int.class.equals(m.getReturnType())) {
+                    hook(m).intercept(chain -> {
+                        try {
+                            List<Object> args = chain.getArgs();
+                            if (args != null && !args.isEmpty()
+                                    && isProtectedPackage(args.get(0))
+                                    && BridgePrefs.isEnabled(null, BridgePrefs.KEY_PHANTOM_IMMUNITY, true)) {
+                                return UsageStatsManager.STANDBY_BUCKET_ACTIVE;
+                            }
+                        } catch (Throwable ignored) {}
+                        return chain.proceed();
+                    });
+                } else if ("setAppStandbyBucket".equals(m.getName())
+                        && m.getParameterCount() >= 3
+                        && String.class.equals(m.getParameterTypes()[0])) {
+                    hook(m).intercept(chain -> {
+                        try {
+                            List<Object> args = chain.getArgs();
+                            if (args != null && args.size() > 2
+                                    && isProtectedPackage(args.get(0))
+                                    && args.get(2) instanceof Integer
+                                    && (Integer) args.get(2) > UsageStatsManager.STANDBY_BUCKET_ACTIVE
+                                    && BridgePrefs.isEnabled(null, BridgePrefs.KEY_PHANTOM_IMMUNITY, true)) {
+                                return null;
+                            }
+                        } catch (Throwable ignored) {}
+                        return chain.proceed();
+                    });
+                }
+            }
+            Log.i(TAG, "Hooked system_server AppStandbyController");
+        } catch (Throwable t) {
+            Log.w(TAG, "AppStandbyController hook skipped", t);
+        }
+    }
+
+    private void hookAccessibilitySelfHealing(ClassLoader cl) {
+        try {
+            Class<?> a11yCls = Class.forName(
+                    "com.android.server.accessibility.AccessibilityManagerService", false, cl);
+            for (Method m : a11yCls.getDeclaredMethods()) {
+                if ("persistComponentNamesToSettingLocked".equals(m.getName())
+                        && m.getParameterCount() >= 2
+                        && String.class.equals(m.getParameterTypes()[0])
+                        && Set.class.isAssignableFrom(m.getParameterTypes()[1])) {
+                    hook(m).intercept(chain -> {
+                        try {
+                            List<Object> args = chain.getArgs();
+                            if (args != null && args.size() >= 2
+                                    && Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES.equals(args.get(0))
+                                    && args.get(1) instanceof Set
+                                    && BridgePrefs.isEnabled(null, BridgePrefs.KEY_A11Y_SELF_HEAL, true)) {
+                                @SuppressWarnings("unchecked")
+                                Set<ComponentName> current = (Set<ComponentName>) args.get(1);
+                                for (ComponentName cn : current) {
+                                    if (cn != null && isProtectedPackage(cn.getPackageName())) {
+                                        sProtectedA11yComponents.add(cn);
+                                    }
+                                }
+                                // Only self-heal when system internal (SYSTEM_UID) drops it silently
+                                if (Binder.getCallingUid() == Process.SYSTEM_UID
+                                        && !sProtectedA11yComponents.isEmpty()) {
+                                    for (ComponentName saved : sProtectedA11yComponents) {
+                                        if (!current.contains(saved)) {
+                                            current.add(saved);
+                                            Log.i(TAG, "Self-healed accessibility service: " + saved.flattenToShortString());
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                        return chain.proceed();
+                    });
+                    Log.i(TAG, "Hooked system_server AccessibilityManagerService");
+                    break;
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "AccessibilityManagerService hook skipped", t);
+        }
+    }
+
+    private void hookNotificationStream(ClassLoader cl) {
+        try {
+            Class<?> nmsCls = Class.forName(
+                    "com.android.server.notification.NotificationManagerService", false, cl);
+            for (Method m : nmsCls.getDeclaredMethods()) {
+                if ("enqueueNotificationInternal".equals(m.getName())
+                        && m.getParameterCount() >= 7) {
+                    hook(m).intercept(chain -> {
+                        try {
+                            if (BridgePrefs.isEnabled(null, BridgePrefs.KEY_NOTIF_STREAM, true)) {
+                                List<Object> args = chain.getArgs();
+                                String pkg = args.get(0) instanceof String ? (String) args.get(0) : "";
+                                String tag = args.get(4) instanceof String ? (String) args.get(4) : "";
+                                int id = args.get(5) instanceof Integer ? (Integer) args.get(5) : 0;
+                                Notification notif = null;
+                                for (Object arg : args) {
+                                    if (arg instanceof Notification) {
+                                        notif = (Notification) arg;
+                                        break;
+                                    }
+                                }
+                                if (notif != null) {
+                                    emitNotificationAsync(pkg, tag, id, notif);
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                        return chain.proceed();
+                    });
+                    Log.i(TAG, "Hooked system_server NotificationManagerService");
+                    break;
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "NotificationManagerService hook skipped", t);
+        }
+    }
+
+    private static void emitNotificationAsync(String pkg, String tag, int id, Notification notif) {
+        final Bundle extras = notif.extras;
+        final String title = extras != null && extras.getCharSequence(Notification.EXTRA_TITLE) != null
+                ? extras.getCharSequence(Notification.EXTRA_TITLE).toString() : "";
+        final String text = extras != null && extras.getCharSequence(Notification.EXTRA_TEXT) != null
+                ? extras.getCharSequence(Notification.EXTRA_TEXT).toString() : "";
+        final String bigText = extras != null && extras.getCharSequence(Notification.EXTRA_BIG_TEXT) != null
+                ? extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString() : "";
+        final long when = notif.when > 0 ? notif.when : System.currentTimeMillis();
+
+        sNotifExecutor.execute(() -> {
+            try (LocalSocket sock = new LocalSocket()) {
+                sock.connect(new LocalSocketAddress(NOTIF_STREAM_SOCKET, LocalSocketAddress.Namespace.ABSTRACT));
+                sock.setSoTimeout(150);
+                JSONObject obj = new JSONObject();
+                obj.put("pkg", pkg);
+                obj.put("tag", tag);
+                obj.put("id", id);
+                obj.put("title", title);
+                obj.put("text", text);
+                obj.put("big_text", bigText);
+                obj.put("when", when);
+                byte[] bytes = (obj.toString() + "\n").getBytes(StandardCharsets.UTF_8);
+                OutputStream os = sock.getOutputStream();
+                os.write(bytes);
+                os.flush();
+            } catch (Throwable ignored) {
+                // No active listener on \0eso_notif_stream; fail fast without blocking system_server
+            }
+        });
+    }
+
+    private void hookVirtualDisplayAndAudio(ClassLoader cl) {
+        try {
+            Class<?> vdaCls = Class.forName(
+                    "com.android.server.display.VirtualDisplayAdapter", false, cl);
+            for (Method m : vdaCls.getDeclaredMethods()) {
+                if ("createVirtualDisplayLocked".equals(m.getName())) {
+                    hook(m).intercept(chain -> {
+                        try {
+                            if (BridgePrefs.isEnabled(null, BridgePrefs.KEY_VD_TRUSTED_AUDIO, true)) {
+                                List<Object> args = chain.getArgs();
+                                if (args != null) {
+                                    int ownerUid = -1;
+                                    String pkg = null;
+                                    String vdName = null;
+                                    for (int i = 0; i < args.size(); i++) {
+                                        Object a = args.get(i);
+                                        if (a instanceof Integer && ownerUid == -1 && (Integer) a > 1000) {
+                                            ownerUid = (Integer) a;
+                                        } else if (a instanceof String) {
+                                            String s = (String) a;
+                                            if (pkg == null) {
+                                                pkg = s;
+                                            } else if (vdName == null) {
+                                                vdName = s;
+                                            }
+                                        } else if (a != null && "android.hardware.display.VirtualDisplayConfig".equals(a.getClass().getName())) {
+                                            try {
+                                                Method getName = a.getClass().getMethod("getName");
+                                                vdName = (String) getName.invoke(a);
+                                                Field fFlags = a.getClass().getDeclaredField("mFlags");
+                                                fFlags.setAccessible(true);
+                                                int flags = fFlags.getInt(a);
+                                                if (isEsoVirtualDisplay(vdName, pkg)) {
+                                                    fFlags.setInt(a, flags | VIRTUAL_DISPLAY_FLAG_TRUSTED);
+                                                    trackHeadlessVd(vdName, ownerUid);
+                                                }
+                                            } catch (Throwable ignored) {}
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                        return chain.proceed();
+                    });
+                    Log.i(TAG, "Hooked system_server VirtualDisplayAdapter");
+                    break;
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "VirtualDisplayAdapter hook skipped", t);
+        }
+
+        try {
+            Class<?> pamCls = Class.forName(
+                    "com.android.server.audio.PlaybackActivityMonitor", false, cl);
+            for (Method m : pamCls.getDeclaredMethods()) {
+                if ("playerEvent".equals(m.getName()) && m.getParameterCount() >= 4) {
+                    hook(m).intercept(chain -> {
+                        Object res = chain.proceed();
+                        try {
+                            if (!sHeadlessVdUids.isEmpty()
+                                    && BridgePrefs.isEnabled(null, BridgePrefs.KEY_VD_TRUSTED_AUDIO, true)) {
+                                List<Object> args = chain.getArgs();
+                                int piid = args.get(0) instanceof Integer ? (Integer) args.get(0) : -1;
+                                int binderUid = args.get(2) instanceof Integer ? (Integer) args.get(2) : -1;
+                                if (piid > 0 && sHeadlessVdUids.contains(binderUid)) {
+                                    mutePlayerByPiid(chain.getThisObject(), piid);
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                        return res;
+                    });
+                    Log.i(TAG, "Hooked system_server PlaybackActivityMonitor");
+                    break;
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "PlaybackActivityMonitor hook skipped", t);
+        }
+    }
+
+    private static boolean isEsoVirtualDisplay(String vdName, String ownerPkg) {
+        if (vdName == null) {
+            return false;
+        }
+        if (vdName.startsWith("FusionVD_") || vdName.startsWith("EsoVD_")) {
+            return true;
+        }
+        return isProtectedPackage(ownerPkg) && vdName.toLowerCase().contains("fusion");
+    }
+
+    private static void trackHeadlessVd(String vdName, int ownerUid) {
+        if (vdName != null && vdName.toLowerCase().contains("headless")) {
+            sHeadlessVdNames.add(vdName);
+            if (ownerUid > 0) {
+                sHeadlessVdUids.add(ownerUid);
+            }
+        }
+    }
+
+    private static void mutePlayerByPiid(Object pam, int piid) {
+        try {
+            Field fPlayers = pam.getClass().getDeclaredField("mPlayers");
+            fPlayers.setAccessible(true);
+            Object mapObj = fPlayers.get(pam);
+            if (mapObj instanceof java.util.Map) {
+                Object apc = ((java.util.Map<?, ?>) mapObj).get(piid);
+                if (apc != null) {
+                    Method getPlayerProxy = apc.getClass().getMethod("getPlayerProxy");
+                    Object proxy = getPlayerProxy.invoke(apc);
+                    if (proxy != null) {
+                        Method setVolume = proxy.getClass().getMethod("setVolume", float.class);
+                        setVolume.invoke(proxy, 0.0f);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
     }
 
     private void hookPermissionController(ClassLoader cl) {
